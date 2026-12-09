@@ -37,6 +37,13 @@ a{color:var(--accent)}
 .quit{appearance:none;border:1px solid var(--rule);background:none;color:var(--ink2);font:inherit;
   font-size:11.5px;font-weight:600;letter-spacing:.11em;text-transform:uppercase;padding:9px 14px;cursor:pointer;min-height:40px}
 .quit:hover{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.retour{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--accent);text-decoration:none;
+  font-family:var(--serif);font-size:16.5px;font-weight:600;border-bottom:1px solid transparent}
+.retour span{font-family:var(--sans);font-weight:400;transition:transform .2s}
+.retour:hover{border-bottom-color:var(--accent)}
+.retour:hover span{transform:translateX(-3px)}
+.gate{position:relative}
+.gate-retour{position:absolute;top:max(18px,env(safe-area-inset-top,0px));left:max(22px,env(safe-area-inset-left,0px))}
 
 /* ---------- bandeau d'ouverture ---------- */
 .hero{position:relative;overflow:hidden;border-bottom:1px solid var(--rule);
@@ -766,7 +773,7 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
 
     root.innerHTML=
       '<div class="top"><div class="wrap gutter top-in">'
-      +'<span class="org">FACSAR · FEAR · Océan Indien</span>'
+      +'<a class="retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
       +'<button type="button" class="quit" id="quit">Quitter</button>'
       +'</div></div>'
       +'<div class="hero"><div class="wrap gutter hero-in"><div>'
@@ -895,6 +902,7 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
     stopTick();
     var root=document.getElementById('root');
     root.innerHTML='<div class="gate">'
+      +'<a class="retour gate-retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
       +'<figure class="gport"><img src="portrait.webp" width="620" height="1010" alt="" decoding="async"></figure>'
       +'<span class="kicker">FACSAR · FEAR · Océan Indien</span>'
       +'<h1>Le capteur du suivi</h1>'
