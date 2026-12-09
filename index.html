@@ -155,6 +155,13 @@ button.primary.vert{background:var(--vert)}button.primary.vert:hover{background:
 .insdel:hover{background:var(--crit);color:#fff;border-color:var(--crit)}
 .chrow{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;margin-bottom:10px;align-items:center}
 
+.pw{display:flex}
+.pw input{flex:1;min-width:0;border-right:0}
+.voir{appearance:none;border:1px solid var(--rule);background:var(--stage);color:var(--accent);font:inherit;
+  font-size:13px;font-weight:600;padding:0 14px;cursor:pointer;min-width:88px;min-height:44px}
+.voir:hover{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.voir[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+
 /* ---------- ressources ---------- */
 .rows{list-style:none;margin:0;padding:0;border:1px solid var(--rule);background:var(--card)}
 .rows li+li{border-top:1px solid var(--rule)}
@@ -418,6 +425,11 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
     return h+'</tbody></table></div></section>';
   }
 
+  // Un champ de code avec son bouton « Voir » : on peut vérifier ce qu'on tape.
+  function pw(id,ac){
+    return '<span class="pw"><input type="password" id="'+id+'" autocomplete="'+ac+'">'
+      +'<button type="button" class="voir" data-for="'+id+'" aria-pressed="false">Voir</button></span>';
+  }
   function chRow(name,code){
     return '<div class="chrow">'
       +'<input class="ch_name" placeholder="Nom de l\'église" value="'+esc(name||'')+'">'
@@ -435,9 +447,9 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
       +'<section><h2>Ton code d\'admin</h2>'
       +'<p class="lead">Le code qui ouvre cette vue, celle qui voit toutes les églises. Le changer ici le change <strong>tout de suite</strong>, sans rien redéployer — et l\'ancien cesse aussitôt de fonctionner, pour toi comme pour quiconque l\'aurait noté quelque part.</p>'
       +'<form id="ac"><div class="grid">'
-      +'<div><label>Code actuel</label><input type="password" id="ac_old" autocomplete="current-password"></div><div></div>'
-      +'<div><label>Nouveau code <span class="hint">dix caractères au moins</span></label><input type="password" id="ac_new" autocomplete="new-password"></div>'
-      +'<div><label>Répéter le nouveau code</label><input type="password" id="ac_new2" autocomplete="new-password"></div>'
+      +'<div><label>Code actuel</label>'+pw('ac_old','current-password')+'</div><div></div>'
+      +'<div><label>Nouveau code <span class="hint">dix caractères au moins</span></label>'+pw('ac_new','new-password')+'</div>'
+      +'<div><label>Répéter le nouveau code</label>'+pw('ac_new2','new-password')+'</div>'
       +'</div><div class="actions"><button type="submit" class="primary">Changer le code d\'admin</button><span class="status" id="acstatus"></span></div>'
       +'<p class="note" style="margin-top:20px"><b>Note-le avant de fermer.</b> Personne ne peut te le rappeler : il n\'est stocké nulle part en clair du côté de qui que ce soit. Si tu le perds, il faudra passer par Cloudflare pour rouvrir la porte.</p>'
       +'</form></section>';
@@ -888,7 +900,7 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
       +'<h1>Le capteur du suivi</h1>'
       +'<p class="lead">Espace réservé. Entre ton code d’accès : celui de l’admin, ou celui de ton église.</p>'
       +'<form id="g"><label for="gcode">Code d’accès</label>'
-      +'<input type="password" id="gcode" autocomplete="current-password">'
+      +pw('gcode','current-password')
       +'<div class="actions"><button type="submit" class="primary">Entrer</button></div>'
       +'<p class="status err" id="gstatus" role="status">'+(msg?esc(msg):'')+'</p></form></div>';
     document.getElementById('g').addEventListener('submit',async function(ev){
@@ -911,6 +923,17 @@ ol.temps li.actif .tmin{color:var(--accent-vif)}
       else{document.getElementById('root').innerHTML='<div class="gate"><h1>Service indisponible</h1><p class="lead">Réessaie dans un instant.</p></div>';}
     }
   }
+
+  // Bouton « Voir » : bascule l'affichage du code, une fois pour toute la page.
+  document.addEventListener('click',function(ev){
+    var b=ev.target.closest?ev.target.closest('.voir'):null; if(!b)return;
+    var i=document.getElementById(b.getAttribute('data-for')); if(!i)return;
+    var montre=i.type==='password';
+    i.type=montre?'text':'password';
+    b.textContent=montre?'Masquer':'Voir';
+    b.setAttribute('aria-pressed',String(montre));
+    i.focus();
+  });
 
   load();
 })();
