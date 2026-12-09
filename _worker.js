@@ -14,7 +14,7 @@
 // Stockage KV (binding CAPTEUR_KV). Un enregistrement = une clé :
 //   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur / admin_code / rl:<ip> / rltg:<chat>
 // Les codes des églises (animatrices) :
-//   - créés par le serveur, au hasard : deux mots + quatre chiffres (ex. lilas-pomme-4827) ;
+//   - créés par le serveur, au hasard : deux mots + quatre chiffres (ex. piano-lotus-4827) ;
 //   - jamais gardés en clair : seule une empreinte (SHA-256 + sel) est rangée dans « churches » ;
 //     le code n'est montré qu'une fois, à l'admin, au moment où il est créé ;
 //   - majuscules, espaces, tirets et accents ne comptent pas à la saisie ;
@@ -42,6 +42,12 @@ const DOCS_ADMIN = [
   "00_Sommaire_Hinneni3.pdf", "19_Former_les_responsables.pdf", "20_Le_cercle_des_responsables.pdf",
   "22_Les_traces_du_fruit.pdf", "Hinneni_3_KIT_COMPLET.pdf",
 ];
+const PASTOR = {
+  fr: { "00": "00_Sommaire_Hinneni3", "19": "19_Former_les_responsables", "20": "20_Le_cercle_des_responsables",
+        "22": "22_Les_traces_du_fruit", "KIT": "Hinneni_3_KIT_COMPLET" },
+  en: { "00": "00_Contents_Hinneni3", "19": "19_Training_the_leaders", "20": "20_The_leaders_circle",
+        "22": "22_The_traces_of_fruit", "KIT": "Hinneni_3_Complete_kit" },
+};
 function docAllowed(f, isAdmin) {
   if (DOCS_RESP.includes(f)) return true;
   if (isAdmin && DOCS_ADMIN.includes(f)) return true;
@@ -95,16 +101,17 @@ function sameCode(a, b) {
 const CODE_MIN = 10;
 
 // ---------- Les codes des églises ----------
-// 128 mots simples, sans accent, faciles à dire au téléphone. 2 mots + 4 chiffres :
+// 128 mots qui s'écrivent pareil en français et en anglais (piano, lotus, tango…),
+// faciles à dire au téléphone dans les deux langues. 2 mots + 4 chiffres :
 // 128 × 128 × 10 000 = 163 millions de codes possibles.
-const MOTS = ("abeille ananas arbre avion balle bambou banane bateau biscuit bougie bouton cactus caillou camion canard carotte "
-  + "castor cerise chaise chameau chapeau chat cheval chocolat citron coco colibri colombe corail coton crabe crayon "
-  + "dauphin domino dune fanfare figue fourmi fraise framboise girafe goyave grenade guitare hibou jardin jasmin kiwi "
-  + "koala lama lapin lavande letchi lilas lion loutre lune mangue marmite melon merle miel mimosa mouton "
-  + "muguet nuage olive orange ours palmier panda papaye papillon pastel perle phare piano pigeon pinceau pirogue "
-  + "plume poire pomme pompon potiron poule prune radis raisin renard requin robot rose ruban sable sapin "
-  + "sardine savon soleil sucre tambour tapis tigre tomate tortue toupie tulipe vanille violette voilier vague verger "
-  + "cannelle cocotier galet filao tamarin vacoa cascade bonbon fusee cabri baleine moineau ruche pain tasse cloche").split(" ");
+const MOTS = ("piano radio robot taxi train canal cactus coco kiwi lion panda koala jaguar puma condor pigeon "
+  + "toucan pelican gazelle hamster gecko orange melon olive raisin prune fruit caramel cacao cafe sauce pizza "
+  + "sandwich omelette crepe brioche croissant baguette biscuit cookie muffin quiche fondue nougat praline sorbet paprika curry "
+  + "flute solo duo trio tango samba salsa rumba opera concert photo video album film cinema ballet "
+  + "guide bravo violet turquoise jade bronze metal zinc nickel cobalt chrome ocean canyon cascade oasis safari "
+  + "jungle glacier iceberg nature cosmos satellite radar signal globe atlas zone route station village chalet garage "
+  + "patio tennis golf rugby judo karate sport ski surf kayak canoe rodeo yoga domino puzzle lotus "
+  + "iris rose camelia magnolia dahlia sable menu tunnel totem igloo tipi kimono poncho bikini parasol parachute").split(" ");
 function hasard(n) { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; }
 function nouveauCode() {
   const m1 = MOTS[hasard(MOTS.length)]; let m2 = MOTS[hasard(MOTS.length)];
@@ -246,17 +253,17 @@ async function handleApi(request, env) {
     // Notification Telegram privée à la responsable de l'église. Si l'église n'est pas liée
     // (ou « Autre »), repli sur le pasteur pour qu'il relaie. L'envoi ne bloque jamais la réponse.
     let chatId = await kv.get("tgchat:" + rec.eglise);
-    let head = "🕊️ Nouvelle inscription au suivi";
+    let head = "🕊️ Nouvelle inscription au suivi · New sign-up";
     if (!chatId) {
       chatId = await kv.get("tgpasteur");
-      head = "⚠️ Inscription à relayer — église « " + (rec.eglise || "?") + " » non liée";
+      head = "⚠️ Inscription à relayer — église « " + (rec.eglise || "?") + " » non liée · Sign-up to pass on: church not linked";
     }
     if (chatId) {
-      const lines = [head, "", "Église : " + (rec.eglise || "—"), (clean(rec.prenom) + " " + clean(rec.nom)).trim()];
+      const lines = [head, "", "Église / Church : " + (rec.eglise || "—"), (clean(rec.prenom) + " " + clean(rec.nom)).trim()];
       if (clean(rec.telephone)) lines.push("📞 " + rec.telephone);
       if (clean(rec.email)) lines.push("✉️ " + rec.email);
       if (clean(rec.remarques)) lines.push("« " + rec.remarques + " »");
-      lines.push("", "Recontacte-la : donne-lui la date, mets-la en binôme. Elle ne repart pas seule.");
+      lines.push("", "Recontacte-la : donne-lui la date, mets-la en binôme. Elle ne repart pas seule.", "Get back to her: give her the date, pair her with a partner. She does not leave alone.");
       await tgSend(env, chatId, lines.join("\n"));
     }
 
@@ -265,12 +272,14 @@ async function handleApi(request, env) {
     const total = existing.length + 1;
     if (total === CIBLE && chatId) {
       await tgSend(env, chatId, [
-        "🎉 Ton groupe est au complet",
+        "🎉 Ton groupe est au complet · Your group is complete",
         "",
-        "Église : " + (rec.eglise || "—"),
+        "Église / Church : " + (rec.eglise || "—"),
         "La cible est atteinte : " + CIBLE + " sœurs inscrites (l'animatrice en plus).",
+        "The target is reached: " + CIBLE + " sisters signed up (plus the leader).",
         "",
         "Tu peux lancer quand tu le sens : fixe la date, le lieu, l'heure. C'est une invitation, pas une obligation.",
+        "You can start whenever you feel ready: set the date, the place, the time. It is an invitation, not an obligation.",
       ].join("\n"));
     }
     return json({ ok: true });
@@ -289,23 +298,23 @@ async function handleApi(request, env) {
     if (chatId && text) {
       const rk = "rltg:" + chatId;
       if (text !== "/start" && await bloque(kv, rk)) {
-        await tgSend(env, chatId, "Trop d'essais. Attends 15 minutes avant de renvoyer un code.");
+        await tgSend(env, chatId, "Trop d'essais. Attends 15 minutes avant de renvoyer un code.\n\nToo many attempts. Wait 15 minutes before sending a code again.");
         return json({ ok: true });
       }
       if (text === "/start") {
-        await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le pasteur envoie son code administrateur.)");
+        await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le pasteur envoie son code administrateur.)\n\nWelcome 🌿\nSend me your church’s code to receive every sign-up from your sisters here.\n(The pastor sends the admin code.)");
       } else if (sameCode(text, await adminCodeOf(kv, env))) {
         await kv.put("tgpasteur", String(chatId));
-        await tgSend(env, chatId, "✅ Lié comme pasteur. Tu recevras en secours les inscriptions des églises non liées.");
+        await tgSend(env, chatId, "✅ Lié comme pasteur. Tu recevras en secours les inscriptions des églises non liées.\n\n✅ Linked as pastor. As a backup, you will receive sign-ups from churches that are not linked.");
       } else {
         const churches = await chargeEglises(kv);
         const found = await trouveEglise(churches, text);
         if (found) {
           await kv.put("tgchat:" + found.name, String(chatId));
-          await tgSend(env, chatId, "✅ C'est lié : « " + found.name + " ».\nTu recevras ici chaque nouvelle inscription pour ton église.");
+          await tgSend(env, chatId, "✅ C'est lié : « " + found.name + " ».\nTu recevras ici chaque nouvelle inscription pour ton église.\n\n✅ Linked: “" + found.name + "”.\nYou will receive every new sign-up for your church here.");
         } else {
           await rate(kv, rk);
-          await tgSend(env, chatId, "Code non reconnu. Envoie le code de ton église, le même que pour entrer dans le suivi.");
+          await tgSend(env, chatId, "Code non reconnu. Envoie le code de ton église, le même que pour entrer dans le suivi.\n\nCode not recognised. Send your church’s code, the same one you use to enter the follow-up.");
         }
       }
     }
@@ -376,6 +385,36 @@ async function handleApi(request, env) {
   if (method === "GET" && path.endsWith("/inscriptions")) {
     const inscriptions = mine(await listByPrefix(kv, "inscr:"));
     return json({ inscriptions, role: isAdmin ? "admin" : "church", eglise: myEglise });
+  }
+
+  // Les documents du pasteur : sur hinneni-fichiers, ils ne sont plus que des fichiers chiffrés
+  // (.enc), illisibles pour qui les trouverait. Seul ce serveur détient la clé (secret DOCKEY) et
+  // ne rend le PDF en clair qu'au code admin. Pastor documents: stored encrypted, decrypted here
+  // for the admin only.
+  if (method === "GET" && path.endsWith("/pastordoc")) {
+    // Ouvert dans le cadre du lecteur : en cas d'échec, une page lisible plutôt que du code.
+    const page = (fr, en, st) => new Response('<!doctype html><meta charset="utf-8"><body style="font:17px/1.5 Georgia,serif;color:#3a2a2a;padding:28px;max-width:34em"><p>' + fr + '</p><p style="color:#7a6a5a"><i>' + en + '</i></p>', { status: st, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    if (!isAdmin) return page("Ce document est réservé au code admin.", "This document is for the admin code only.", 403);
+    const lang = url.searchParams.get("lang") === "en" ? "en" : "fr";
+    const name = (PASTOR[lang] || {})[url.searchParams.get("f") || ""];
+    if (!name) return page("Document introuvable.", "Document not found.", 404);
+    if (!env.DOCKEY) return page("La clé des documents du pasteur n'est pas encore enregistrée dans Cloudflare (secret DOCKEY).", "The key for the pastor's documents is not yet saved in Cloudflare (secret DOCKEY).", 503);
+    const base = env.FICHIERS_URL || "https://hinneni-fichiers.pages.dev/";
+    const src = await fetch(base + (lang === "en" ? "en/" : "") + "reserve-3f9k2p/" + name + ".enc");
+    if (!src.ok) return page("Le fichier chiffré est introuvable sur hinneni-fichiers. Le dossier a-t-il été redéposé ?", "The encrypted file cannot be found on hinneni-fichiers. Has the folder been uploaded again?", 404);
+    const buf = new Uint8Array(await src.arrayBuffer());
+    let pdf;
+    try {
+      const raw = Uint8Array.from(atob(String(env.DOCKEY).trim()), (c) => c.charCodeAt(0));
+      const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+      pdf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+    } catch (e) { return page("La clé DOCKEY enregistrée dans Cloudflare ne correspond pas aux fichiers.", "The DOCKEY key saved in Cloudflare does not match the files.", 500); }
+    const dl = url.searchParams.get("dl") === "1";
+    return new Response(pdf, { headers: {
+      "content-type": "application/pdf",
+      "content-disposition": (dl ? "attachment" : "inline") + '; filename="' + name + '.pdf"',
+      "cache-control": "private, no-store",
+    } });
   }
 
   // Téléchargement d'un document du kit — gardé par le code, filtré par rôle.
