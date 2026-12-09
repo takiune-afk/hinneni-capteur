@@ -381,6 +381,23 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
 .gr-btn:hover{background:rgba(255,255,255,.14)}
 .gr-fermer{font-size:16px;padding:0 22px}
 @media (max-width:640px){.scene{margin:16px -22px 0}.condu-act .montrer{margin-left:0;flex:1 1 100%}}
+
+/* ---------- les codes des animatrices ---------- */
+.chrow{grid-template-columns:1fr auto!important}
+.crows{list-style:none;margin:16px 0 0;padding:0;border:1px solid var(--rule);background:var(--card)}
+.crow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;flex-wrap:wrap}
+.crow+.crow{border-top:1px solid var(--rule)}
+.cnom{font-family:var(--serif);font-size:18px;font-weight:600}
+.cs{display:inline-block;font-size:13.5px;margin-top:3px}
+.cs-ok{color:var(--vert)}.cs-ancien{color:var(--crit);font-weight:600}.cs-aucun{color:var(--ink3);font-style:italic}
+.ncodes{border:2px solid var(--vert);background:#F3F7F3;padding:18px;margin:6px 0 18px}
+.ncodes-t{font-family:var(--serif);font-size:22px;font-weight:700;color:var(--vert);margin:0 0 4px}
+.ncodes-d{font-size:14.5px;color:var(--ink2);margin:0 0 12px}
+.ncode{background:var(--card);border:1px solid var(--rule);padding:14px 16px;margin-top:10px}
+.ncode-k{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin:0}
+.ncode-v{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:clamp(17px,5vw,30px);font-weight:700;color:var(--ink);margin:6px 0 12px;white-space:nowrap;overflow-x:auto}
+.ncode-b{display:grid;grid-template-columns:auto 1fr;gap:10px}
+.ncode-b .fbtn{min-height:46px}
 </style>
 </head>
 <body>
@@ -420,6 +437,7 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
     opts=opts||{};opts.headers=Object.assign({"x-capteur-code":getCode()},opts.headers||{});
     var r=await fetch(path,opts);
     if(r.status===401){var e=new Error("unauthorized");e.code="unauthorized";throw e;}
+    if(r.status===429){var e3=new Error("trop");e3.code="trop";throw e3;}
     if(!r.ok){var e2=new Error("http");e2.code="http";e2.status=r.status;throw e2;}
     return r.json();
   }
@@ -582,20 +600,49 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
     return '<span class="pw"><input type="password" id="'+id+'" autocomplete="'+ac+'">'
       +'<button type="button" class="voir" data-for="'+id+'" aria-pressed="false">Voir</button></span>';
   }
-  function chRow(name,code){
-    return '<div class="chrow">'
-      +'<input class="ch_name" placeholder="Nom de l\'église" value="'+esc(name||'')+'">'
-      +'<input class="ch_code" placeholder="Code de cette église" value="'+esc(code||'')+'">'
+  function chRow(c){
+    c=c||{};
+    return '<div class="chrow" data-id="'+esc(c.id||'')+'">'
+      +'<input class="ch_name" placeholder="Nom de l\'église" value="'+esc(c.name||'')+'">'
       +'<button type="button" class="insdel chdel" title="Retirer" aria-label="Retirer cette église">×</button></div>';
+  }
+  function jourFr(iso){if(!iso)return '';var p=String(iso).split('-');return (+p[2])+' '+(MOIS[(+p[1])-1]||'')+' '+p[0];}
+  // La ligne d'une église dans « Les codes des animatrices » : jamais le code lui-même.
+  function codeRow(c){
+    var etat=!c.aCode?'<span class="cs cs-aucun">Pas encore de code</span>'
+      :(c.ancien?'<span class="cs cs-ancien">Ancien code, facile à deviner : à renouveler</span>'
+      :'<span class="cs cs-ok">Code créé le '+esc(jourFr(c.depuis))+'</span>');
+    return '<li class="crow"><div><div class="cnom">'+esc(c.name)+'</div>'+etat+'</div>'
+      +'<button type="button" class="pdfbtn cnew" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'">'+(c.aCode?'Nouveau code':'Créer son code')+'</button></li>';
+  }
+  var nouveauxCodes=[]; // montrés une seule fois, juste après leur création
+  function codeCarte(x){
+    var msg='Bonjour, voici le code de l\'église '+x.name+' pour le suivi Hinneni : '+x.code+'\n\nOuvre https://hinneni-suivi.pages.dev et entre ce code. Garde-le pour toi.';
+    return '<div class="ncode"><p class="ncode-k">Nouveau code · '+esc(x.name)+'</p><p class="ncode-v">'+esc(x.code)+'</p>'
+      +'<div class="ncode-b"><button type="button" class="pdfbtn ccopie" data-code="'+esc(x.code)+'">Copier</button>'
+      +'<a class="fbtn wa" href="https://wa.me/?text='+encodeURIComponent(msg)+'" target="_blank" rel="noopener">Envoyer par WhatsApp</a></div></div>';
   }
   function renderReglages(){
     var chs=state.churches||[];
-    var rows=chs.length?chs.map(function(c){return chRow(c.name,c.code);}).join(''):chRow('','');
-    return '<section><h2>Églises &amp; codes</h2>'
-      +'<p class="lead">Ajoute ou modifie les églises du suivi. Chaque église a <strong>son propre code</strong> : sa responsable ne verra que ses inscrites et ses fiches du mois. Ton code d\'admin, lui, voit tout.<br><span class="hint" style="font-size:13px">Le nom doit être écrit exactement comme dans la liste déroulante de la page publique.</span></p>'
-      +'<form id="reg"><div id="chrows">'+rows+'</div>'
+    var anciens=chs.filter(function(c){return c.ancien;}).length, sans=chs.filter(function(c){return !c.aCode;}).length;
+    var h='<section><h2>Les codes des animatrices</h2>'
+      +'<p class="lead">Chaque église a <strong>son propre code</strong> : son animatrice ne voit que ses inscrites et ses fiches. Le code est créé au hasard par le système, deux mots et quatre chiffres (par exemple <em>lilas-pomme-4827</em>). Il n\'est <strong>montré qu\'une seule fois</strong>, ici, au moment où tu le crées : envoie-le tout de suite à l\'animatrice. Un code perdu ou qui a circulé ? Crée-en un nouveau : l\'ancien cesse aussitôt de marcher.</p>';
+    if(nouveauxCodes.length){
+      h+='<div class="ncodes" id="ncodes"><p class="ncodes-t">À envoyer maintenant</p><p class="ncodes-d">Ces codes ne seront plus affichés quand tu quitteras cet écran. Si l\'animatrice reçoit les inscriptions sur Telegram, elle doit aussi envoyer son nouveau code au bot.</p>'
+        +nouveauxCodes.map(codeCarte).join('')+'</div>';
+    }
+    if(anciens) h+='<div class="alert">'+anciens+' église'+(anciens>1?'s ont':' a')+' encore un ancien code. Ces anciens codes se ressemblent tous : quelqu\'un qui en connaît un peut deviner les autres. Renouvelle-les.</div>';
+    if(chs.length){
+      h+='<ul class="crows">'+chs.map(codeRow).join('')+'</ul>'
+        +'<div class="actions"><button type="button" class="primary" id="ctous">Créer un nouveau code pour les '+chs.length+' églises</button><span class="status" id="cstatus" role="status"></span></div>';
+    } else h+='<p class="empty">Aucune église pour l\'instant. Ajoute-les ci-dessous.</p>';
+    h+='</section>';
+    h+='<section><h2>Les églises</h2>'
+      +'<p class="lead">Ajoute, renomme ou retire une église. Le nom doit être écrit exactement comme dans la liste de la page Me voici. Renommer une église ne change pas son code.</p>'
+      +'<form id="reg"><div id="chrows">'+(chs.length?chs.map(chRow).join(''):chRow())+'</div>'
       +'<div class="actions" style="margin-top:6px"><button type="button" id="chadd" class="primary vert">+ Ajouter une église</button></div>'
-      +'<div class="actions"><button type="submit" class="primary">Enregistrer les églises &amp; codes</button><span class="status" id="rstatus"></span></div></form></section>'
+      +'<div class="actions"><button type="submit" class="primary">Enregistrer la liste des églises</button><span class="status" id="rstatus"></span></div></form></section>';
+    return h
       +'<section><h2>Ton code d\'admin</h2>'
       +'<p class="lead">Le code qui ouvre cette vue, celle qui voit toutes les églises. Le changer ici le change <strong>tout de suite</strong>, sans rien redéployer — et l\'ancien cesse aussitôt de fonctionner, pour toi comme pour quiconque l\'aurait noté quelque part.</p>'
       +'<form id="ac"><div class="grid">'
@@ -603,7 +650,7 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
       +'<div><label>Nouveau code <span class="hint">dix caractères au moins</span></label>'+pw('ac_new','new-password')+'</div>'
       +'<div><label>Répéter le nouveau code</label>'+pw('ac_new2','new-password')+'</div>'
       +'</div><div class="actions"><button type="submit" class="primary">Changer le code d\'admin</button><span class="status" id="acstatus"></span></div>'
-      +'<p class="note" style="margin-top:20px"><b>Note-le avant de fermer.</b> Personne ne peut te le rappeler : il n\'est stocké nulle part en clair du côté de qui que ce soit. Si tu le perds, il faudra passer par Cloudflare pour rouvrir la porte.</p>'
+      +'<p class="note" style="margin-top:20px"><b>Note-le avant de fermer.</b> Cette page ne pourra pas te le rappeler. Si tu le perds, il faudra passer par Cloudflare pour rouvrir la porte.</p>'
       +'</form></section>';
   }
 
@@ -1156,7 +1203,11 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
       role="";myEglise="";state={eglises:[],entries:[],churches:[]};inscriptions=[];
       gate('');
     });
-    document.querySelectorAll('.tab').forEach(function(b){b.addEventListener('click',function(){tab=b.getAttribute('data-t');render();window.scrollTo(0,0);});});
+    document.querySelectorAll('.tab').forEach(function(b){b.addEventListener('click',function(){
+      var t=b.getAttribute('data-t');
+      if(tab==="reg"&&t!=="reg"&&nouveauxCodes.length&&!confirm('Les nouveaux codes ne seront plus affichés. Tu les as bien envoyés ?'))return;
+      if(t!=="reg")nouveauxCodes=[];
+      tab=t;render();window.scrollTo(0,0);});});
 
     document.querySelectorAll('.cx[data-c]').forEach(function(b){b.addEventListener('click',function(){
       C.cercle=+b.getAttribute('data-c'); C.q=0; C.vue=null;
@@ -1221,21 +1272,43 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
     }
 
     var addB=document.getElementById('chadd');
-    if(addB)addB.addEventListener('click',function(){document.getElementById('chrows').insertAdjacentHTML('beforeend',chRow('',''));wireChDel();});
+    if(addB)addB.addEventListener('click',function(){document.getElementById('chrows').insertAdjacentHTML('beforeend',chRow());wireChDel();
+      var ins=document.querySelectorAll('#chrows .ch_name');if(ins.length)ins[ins.length-1].focus();});
     wireChDel();
     var r=document.getElementById('reg');
     if(r)r.addEventListener('submit',async function(ev){ev.preventDefault();var st=document.getElementById('rstatus');
-      var names=[].map.call(document.querySelectorAll('.ch_name'),function(x){return x.value.trim();});
-      var codes=[].map.call(document.querySelectorAll('.ch_code'),function(x){return x.value.trim();});
-      var arr=[];for(var i=0;i<names.length;i++){if(names[i])arr.push({name:names[i],code:codes[i]||''});}
-      var dup=arr.filter(function(c,i){return c.code&&arr.findIndex(function(o){return o.code===c.code;})!==i;});
-      if(dup.length){st.className="status err";st.textContent="Deux églises ont le même code — donne un code unique à chacune.";return;}
+      var arr=[].map.call(document.querySelectorAll('#chrows .chrow'),function(row){
+        return {id:row.getAttribute('data-id')||'',name:(row.querySelector('.ch_name').value||'').trim()};}).filter(function(c){return c.name;});
       st.className="status";st.textContent="Enregistrement…";
       try{var res=await api('/api/roster',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({churches:arr})});
-        state.churches=res.churches||arr;state.eglises=res.eglises||arr.map(function(c){return c.name;});
-        st.className="status ok";st.textContent="Enregistré. Chaque responsable peut se connecter avec son code.";}
-      catch(err){st.className="status err";st.textContent=err.code==='unauthorized'?"Réservé à l'admin.":"Échec, réessaie.";}
+        state.churches=res.churches||[];state.eglises=res.eglises||[];
+        render();var st2=document.getElementById('rstatus');if(st2){st2.className="status ok";st2.textContent="Liste enregistrée. Une église ajoutée doit encore recevoir son code (plus haut).";}}
+      catch(err){st.className="status err";st.textContent=err.status===400?"Deux églises portent le même nom.":(err.code==='unauthorized'?"Réservé à l'admin.":"Échec, réessaie.");}
     });
+
+    // Les codes des animatrices : créer un code pour une église, ou pour toutes
+    async function creeCodes(corps,question){
+      if(!confirm(question))return;
+      var st=document.getElementById('cstatus');if(st){st.className="status";st.textContent="Création…";}
+      try{var res=await api('/api/churchcode',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(corps)});
+        state.churches=res.churches||state.churches;nouveauxCodes=res.codes||[];render();
+        var n=document.getElementById('ncodes');if(n)n.scrollIntoView({block:'start',behavior:'smooth'});}
+      catch(err){if(st){st.className="status err";st.textContent="Échec, réessaie.";}}
+    }
+    document.querySelectorAll('.cnew').forEach(function(b){b.addEventListener('click',function(){
+      var nom=b.getAttribute('data-name');
+      creeCodes({id:b.getAttribute('data-id')},'Créer un nouveau code pour '+nom+' ?\n\nL\'ancien code ne marchera plus : l\'animatrice devra utiliser le nouveau.');
+    });});
+    var ct=document.getElementById('ctous');
+    if(ct)ct.addEventListener('click',function(){
+      var n=(state.churches||[]).length;
+      creeCodes({tous:true},'Créer un nouveau code pour les '+n+' églises ?\n\nTous les anciens codes cesseront de marcher tout de suite. Tu devras envoyer son nouveau code à chaque animatrice.');
+    });
+    document.querySelectorAll('.ccopie').forEach(function(b){b.addEventListener('click',function(){
+      var c=b.getAttribute('data-code');
+      function fait(){b.textContent='Copié';setTimeout(function(){b.textContent='Copier';},1800);}
+      try{navigator.clipboard.writeText(c).then(fait,function(){prompt('Copie ce code :',c);});}catch(e){prompt('Copie ce code :',c);}
+    });});
 
     var ac=document.getElementById('ac');
     if(ac)ac.addEventListener('submit',async function(ev){ev.preventDefault();
@@ -1271,7 +1344,7 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
       +'<span class="kicker">FACSAR · FEAR · Océan Indien</span>'
       +'<h1>Le suivi de ton église</h1>'
       +'<p class="lead">Entre le code de ton église. C’est le responsable du suivi qui te l’a donné.</p>'
-      +'<form id="g"><label for="gcode">Code d’accès</label>'
+      +'<form id="g"><label for="gcode">Code de ton église <span class="hint">par exemple lilas-pomme-4827 · majuscules et espaces n’ont pas d’importance</span></label>'
       +pw('gcode','current-password')
       +'<div class="actions"><button type="submit" class="primary">Entrer</button></div>'
       +'<p class="status err" id="gstatus" role="status">'+(msg?esc(msg):'')+'</p></form></div>';
@@ -1291,7 +1364,8 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
       tab="dash";render();
     }
     catch(err){
-      if(err.code==='unauthorized'){try{sessionStorage.removeItem(CODEK);}catch(e){}gate('Code incorrect.');}
+      if(err.code==='unauthorized'){try{sessionStorage.removeItem(CODEK);}catch(e){}gate('Ce code ne marche pas. Vérifie-le, ou demande-le au responsable du suivi.');}
+      else if(err.code==='trop'){try{sessionStorage.removeItem(CODEK);}catch(e){}gate('Trop d’essais. Attends 15 minutes, puis réessaie avec le bon code.');}
       else{document.getElementById('root').innerHTML='<div class="gate"><h1>Service indisponible</h1><p class="lead">Réessaie dans un instant.</p></div>';}
     }
   }

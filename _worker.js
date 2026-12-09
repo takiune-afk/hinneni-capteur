@@ -12,7 +12,14 @@
 //                     et tout le reste fonctionne comme avant. Créé gratuitement via @BotFather.
 //   - TG_SECRET     : (facultatif) secret du webhook Telegram (setWebhook ...&secret_token=...).
 // Stockage KV (binding CAPTEUR_KV). Un enregistrement = une clé :
-//   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur / admin_code
+//   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur / admin_code / rl:<ip> / rltg:<chat>
+// Les codes des églises (animatrices) :
+//   - créés par le serveur, au hasard : deux mots + quatre chiffres (ex. lilas-pomme-4827) ;
+//   - jamais gardés en clair : seule une empreinte (SHA-256 + sel) est rangée dans « churches » ;
+//     le code n'est montré qu'une fois, à l'admin, au moment où il est créé ;
+//   - majuscules, espaces, tirets et accents ne comptent pas à la saisie ;
+//   - un nouveau code remplace l'ancien tout de suite (et coupe le lien Telegram de l'église) ;
+//   - 8 essais ratés depuis la même adresse = 15 minutes d'attente.
 
 const INSCR_FIELDS = ["prenom", "nom", "eglise", "telephone", "email", "remarques"];
 
@@ -83,6 +90,72 @@ function sameCode(a, b) {
 
 // Longueur minimale d'un nouveau code d'admin.
 const CODE_MIN = 10;
+
+// ---------- Les codes des églises ----------
+// 128 mots simples, sans accent, faciles à dire au téléphone. 2 mots + 4 chiffres :
+// 128 × 128 × 10 000 = 163 millions de codes possibles.
+const MOTS = ("abeille ananas arbre avion balle bambou banane bateau biscuit bougie bouton cactus caillou camion canard carotte "
+  + "castor cerise chaise chameau chapeau chat cheval chocolat citron coco colibri colombe corail coton crabe crayon "
+  + "dauphin domino dune fanfare figue fourmi fraise framboise girafe goyave grenade guitare hibou jardin jasmin kiwi "
+  + "koala lama lapin lavande letchi lilas lion loutre lune mangue marmite melon merle miel mimosa mouton "
+  + "muguet nuage olive orange ours palmier panda papaye papillon pastel perle phare piano pigeon pinceau pirogue "
+  + "plume poire pomme pompon potiron poule prune radis raisin renard requin robot rose ruban sable sapin "
+  + "sardine savon soleil sucre tambour tapis tigre tomate tortue toupie tulipe vanille violette voilier vague verger "
+  + "cannelle cocotier galet filao tamarin vacoa cascade bonbon fusee cabri baleine moineau ruche pain tasse cloche").split(" ");
+function hasard(n) { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; }
+function nouveauCode() {
+  const m1 = MOTS[hasard(MOTS.length)]; let m2 = MOTS[hasard(MOTS.length)];
+  while (m2 === m1) m2 = MOTS[hasard(MOTS.length)];
+  return m1 + "-" + m2 + "-" + String(hasard(10000)).padStart(4, "0");
+}
+// « Lilas Pomme 4827 », « lilas-pomme-4827 », « LILASPOMME4827 » : le même code.
+function norm(s) {
+  return String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function hex(buf) { return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+function sel() { const a = new Uint8Array(16); crypto.getRandomValues(a); return hex(a); }
+async function empreinte(salt, code) {
+  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + norm(code))));
+}
+function newChurchId() { return "e" + sel().slice(0, 10); }
+
+// Lit la liste des églises. Si d'anciens codes sont encore en clair, ils sont
+// remplacés une fois pour toutes par leur empreinte (ils continuent de marcher,
+// mais l'admin les voit marqués « ancien code, à renouveler »).
+async function chargeEglises(kv) {
+  const arr = (await kv.get("churches", "json")) || [];
+  let change = false;
+  for (const c of arr) {
+    if (!c || typeof c !== "object") continue;
+    if (!c.id) { c.id = newChurchId(); change = true; }
+    if (c.code != null) {
+      if (String(c.code).trim()) { c.salt = sel(); c.hash = await empreinte(c.salt, c.code); c.ancien = true; c.depuis = ""; }
+      delete c.code; change = true;
+    }
+  }
+  const propre = arr.filter((c) => c && typeof c === "object" && c.name);
+  if (change || propre.length !== arr.length) await kv.put("churches", JSON.stringify(propre));
+  return propre;
+}
+async function trouveEglise(churches, given) {
+  const g = norm(given);
+  if (g.length < 6) return null;
+  for (const c of churches) {
+    if (c && c.hash && c.salt && sameCode(await empreinte(c.salt, g), c.hash)) return c;
+  }
+  return null;
+}
+// Ce que l'admin voit d'une église : jamais le code ni son empreinte.
+function vueEglise(c) { return { id: c.id, name: c.name, aCode: !!c.hash, ancien: !!c.ancien, depuis: c.depuis || "" }; }
+
+// ---------- Les essais ratés ----------
+const ESSAIS_MAX = 8, ATTENTE = 900; // 8 essais ratés, puis 15 minutes
+async function bloque(kv, cle) { const n = +(await kv.get(cle)) || 0; return n >= ESSAIS_MAX; }
+async function rate(kv, cle) {
+  const n = (+(await kv.get(cle)) || 0) + 1;
+  try { await kv.put(cle, String(n), { expirationTtl: ATTENTE }); } catch (e) {}
+}
+function pause(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 // --- Téléphone : clé de dédoublonnage (9 derniers chiffres, ignore espaces/points/+262) ---
 function digits(s) { return String(s == null ? "" : s).replace(/\D+/g, ""); }
@@ -198,19 +271,25 @@ async function handleApi(request, env) {
     const chatId = msg && msg.chat && msg.chat.id;
     const text = clean(msg && msg.text).trim();
     if (chatId && text) {
+      const rk = "rltg:" + chatId;
+      if (text !== "/start" && await bloque(kv, rk)) {
+        await tgSend(env, chatId, "Trop d'essais. Attends 15 minutes avant de renvoyer un code.");
+        return json({ ok: true });
+      }
       if (text === "/start") {
         await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le pasteur envoie son code administrateur.)");
       } else if (sameCode(text, await adminCodeOf(kv, env))) {
         await kv.put("tgpasteur", String(chatId));
         await tgSend(env, chatId, "✅ Lié comme pasteur. Tu recevras en secours les inscriptions des églises non liées.");
       } else {
-        const churches = (await kv.get("churches", "json")) || [];
-        const found = churches.find((c) => c && c.code && c.code === text);
+        const churches = await chargeEglises(kv);
+        const found = await trouveEglise(churches, text);
         if (found) {
           await kv.put("tgchat:" + found.name, String(chatId));
           await tgSend(env, chatId, "✅ C'est lié : « " + found.name + " ».\nTu recevras ici chaque nouvelle inscription pour ton église.");
         } else {
-          await tgSend(env, chatId, "Code non reconnu. Envoie le code exact de ton église — le même que pour le tableau de bord.");
+          await rate(kv, rk);
+          await tgSend(env, chatId, "Code non reconnu. Envoie le code de ton église, le même que pour entrer dans le suivi.");
         }
       }
     }
@@ -222,15 +301,21 @@ async function handleApi(request, env) {
   if (!env.CAPTEUR_CODE) return json({ error: "server_not_configured" }, 500);
   // Le code arrive par en-tête (fetch de l'app) OU par cookie (ouverture directe d'un PDF dans le cadre).
   const given = request.headers.get("x-capteur-code") || getCookie(request, "capteur_code") || "";
-  const churches = (await kv.get("churches", "json")) || []; // [{name, code}]
+  // Trop d'essais ratés depuis cette adresse : on n'examine même pas le code.
+  const rk = "rl:" + (request.headers.get("cf-connecting-ip") || "inconnue");
+  if (await bloque(kv, rk)) return json({ error: "trop_d_essais", attente: ATTENTE / 60 }, 429);
+  let churches = await chargeEglises(kv); // [{id, name, salt, hash, ancien, depuis}]
   const adminCode = await adminCodeOf(kv, env);
   const isAdmin = sameCode(given, adminCode);
   let myEglise = "";
   if (!isAdmin) {
-    const found = churches.find((c) => c && c.code && c.code === given);
+    const found = await trouveEglise(churches, given);
     if (found) myEglise = found.name;
   }
-  if (!isAdmin && !myEglise) return json({ error: "unauthorized" }, 401);
+  if (!isAdmin && !myEglise) {
+    if (given) { await rate(kv, rk); await pause(400); }
+    return json({ error: "unauthorized" }, 401);
+  }
   const churchNames = churches.map((c) => c && c.name).filter(Boolean);
   const mine = (arr) => (isAdmin ? arr : arr.filter((x) => x.eglise === myEglise));
 
@@ -240,7 +325,7 @@ async function handleApi(request, env) {
       role: isAdmin ? "admin" : "church",
       eglise: myEglise,
       eglises: churchNames,
-      churches: isAdmin ? churches : [], // codes visibles seulement pour l'admin
+      churches: isAdmin ? churches.map(vueEglise) : [], // jamais les codes : ils ne sont pas gardés en clair
       entries,
     });
     // Le serveur pose lui-même le cookie du code : ainsi l'ouverture d'un PDF dans un
@@ -293,19 +378,53 @@ async function handleApi(request, env) {
     const entries = mine(await listByPrefix(kv, "entry:"));
     return json({ ok: true, state: { eglises: churchNames, entries } });
   }
-  // Gestion des églises + codes — ADMIN uniquement
+  // Gestion des églises (noms, ordre, retraits) — ADMIN uniquement. Les codes n'y passent pas :
+  // chaque église garde le sien, repérée par son identifiant.
   if (method === "POST" && path.endsWith("/roster")) {
     if (!isAdmin) return json({ error: "forbidden" }, 403);
     let body;
     try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
-    const arr = Array.isArray(body.churches)
-      ? body.churches
-          .map((c) => ({ name: clean(c && c.name).trim(), code: clean(c && c.code).trim() }))
-          .filter((c) => c.name)
-          .slice(0, 100)
-      : [];
+    const avant = new Map(churches.map((c) => [c.id, c]));
+    const vus = new Set();
+    const arr = [];
+    for (const x of (Array.isArray(body.churches) ? body.churches : []).slice(0, 100)) {
+      const name = clean(x && x.name).trim();
+      if (!name) continue;
+      const id = clean(x && x.id).trim();
+      const c = id && avant.get(id) && !vus.has(id) ? Object.assign({}, avant.get(id), { name }) : { id: newChurchId(), name };
+      vus.add(c.id); arr.push(c);
+    }
+    const noms = arr.map((c) => c.name.toLowerCase());
+    if (new Set(noms).size !== noms.length) return json({ error: "nom_en_double" }, 400);
+    // Une église retirée de la liste perd aussi son lien Telegram.
+    for (const c of churches) if (!vus.has(c.id)) { try { await kv.delete("tgchat:" + c.name); } catch (e) {} }
     await kv.put("churches", JSON.stringify(arr));
-    return json({ ok: true, churches: arr, eglises: arr.map((c) => c.name) });
+    churches = arr;
+    return json({ ok: true, churches: arr.map(vueEglise), eglises: arr.map((c) => c.name) });
+  }
+  // Créer (ou remplacer) le code d'une église, ou de toutes — ADMIN uniquement.
+  // Le code n'est renvoyé qu'ici, une seule fois. L'ancien cesse aussitôt de marcher,
+  // et le lien Telegram de l'église est coupé : la nouvelle titulaire du code le refera.
+  if (method === "POST" && path.endsWith("/churchcode")) {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const tous = !!(body && body.tous);
+    const id = clean(body && body.id);
+    const cibles = churches.filter((c) => tous || c.id === id);
+    if (!cibles.length) return json({ error: "eglise_inconnue" }, 404);
+    const nadmin = norm(adminCode), jour = new Date().toISOString().slice(0, 10);
+    const pris = new Set(), donnes = [];
+    for (const c of cibles) {
+      let code;
+      do { code = nouveauCode(); } while (pris.has(norm(code)) || norm(code) === nadmin || (await trouveEglise(churches.filter((o) => !cibles.includes(o)), code)));
+      pris.add(norm(code));
+      c.salt = sel(); c.hash = await empreinte(c.salt, code); c.ancien = false; c.depuis = jour;
+      try { await kv.delete("tgchat:" + c.name); } catch (e) {}
+      donnes.push({ id: c.id, name: c.name, code });
+    }
+    await kv.put("churches", JSON.stringify(churches));
+    return json({ ok: true, codes: donnes, churches: churches.map(vueEglise) });
   }
   // Changer le code d'admin depuis l'application — ADMIN uniquement.
   // Le nouveau code est rangé dans le KV ; à partir de là, lui seul ouvre.
@@ -320,7 +439,7 @@ async function handleApi(request, env) {
     if (sameCode(nouveau, adminCode)) return json({ error: "identique" }, 400);
     // Un code d'admin ne doit pas être aussi celui d'une église : sa responsable
     // deviendrait administratrice sans que personne l'ait voulu.
-    if (churches.some((c) => c && c.code && sameCode(c.code, nouveau))) return json({ error: "deja_utilise" }, 400);
+    if (await trouveEglise(churches, nouveau)) return json({ error: "deja_utilise" }, 400);
     await kv.put("admin_code", nouveau);
     const r = json({ ok: true });
     // Le cookie suit, sinon l'ouverture d'un PDF juste après resterait sur l'ancien code.
