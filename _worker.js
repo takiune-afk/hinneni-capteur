@@ -1,13 +1,18 @@
 // Le capteur du suivi Hinneni — Cloudflare Pages, mode "_worker.js" (à plat).
 // Un seul fichier gère /api/* ; tout le reste sert les fichiers statiques (index.html).
 // Protections :
-//   - CAPTEUR_CODE  : code administrateur (pasteur). Voit tout.
+//   - CAPTEUR_CODE  : code administrateur (pasteur) de DÉPART. Voit tout.
+//                     Il peut être remplacé depuis l'application (Réglages → Ton code
+//                     d'admin) : le nouveau code est rangé dans le KV sous « admin_code »
+//                     et prend alors toute l'autorité — CAPTEUR_CODE cesse d'ouvrir.
+//                     Pour rouvrir la porte si le code est perdu, supprimer cette clé :
+//                       npx wrangler kv key delete admin_code --binding CAPTEUR_KV --remote
 //   - INGEST_TOKEN  : jeton pour DÉPOSER une inscription depuis la page publique.
 //   - TG_TOKEN      : (facultatif) jeton du bot Telegram. S'il est absent, aucune alerte n'est envoyée
 //                     et tout le reste fonctionne comme avant. Créé gratuitement via @BotFather.
 //   - TG_SECRET     : (facultatif) secret du webhook Telegram (setWebhook ...&secret_token=...).
 // Stockage KV (binding CAPTEUR_KV). Un enregistrement = une clé :
-//   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur
+//   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur / admin_code
 
 const INSCR_FIELDS = ["prenom", "nom", "eglise", "telephone", "email", "remarques"];
 
@@ -56,6 +61,28 @@ function getCookie(request, name) {
   return m ? decodeURIComponent(m[1]) : "";
 }
 function newId() { return Date.now() + "-" + Math.random().toString(36).slice(2, 7); }
+
+// Le code d'admin courant : celui enregistré depuis l'application s'il existe,
+// sinon le secret CAPTEUR_CODE. Dès qu'un code a été enregistré, l'ancien secret
+// n'ouvre plus rien — sans quoi « changer le code » ne révoquerait rien.
+async function adminCodeOf(kv, env) {
+  let v = null;
+  try { v = await kv.get("admin_code"); } catch (e) { v = null; }
+  return (v && String(v)) || env.CAPTEUR_CODE || "";
+}
+
+// Comparaison à durée constante : le temps de réponse ne doit pas trahir
+// combien de caractères sont justes.
+function sameCode(a, b) {
+  a = String(a == null ? "" : a); b = String(b == null ? "" : b);
+  if (!a || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+// Longueur minimale d'un nouveau code d'admin.
+const CODE_MIN = 10;
 
 // --- Téléphone : clé de dédoublonnage (9 derniers chiffres, ignore espaces/points/+262) ---
 function digits(s) { return String(s == null ? "" : s).replace(/\D+/g, ""); }
@@ -173,7 +200,7 @@ async function handleApi(request, env) {
     if (chatId && text) {
       if (text === "/start") {
         await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le pasteur envoie son code administrateur.)");
-      } else if (env.CAPTEUR_CODE && text === env.CAPTEUR_CODE) {
+      } else if (sameCode(text, await adminCodeOf(kv, env))) {
         await kv.put("tgpasteur", String(chatId));
         await tgSend(env, chatId, "✅ Lié comme pasteur. Tu recevras en secours les inscriptions des églises non liées.");
       } else {
@@ -196,7 +223,8 @@ async function handleApi(request, env) {
   // Le code arrive par en-tête (fetch de l'app) OU par cookie (ouverture directe d'un PDF dans le cadre).
   const given = request.headers.get("x-capteur-code") || getCookie(request, "capteur_code") || "";
   const churches = (await kv.get("churches", "json")) || []; // [{name, code}]
-  const isAdmin = given === env.CAPTEUR_CODE;
+  const adminCode = await adminCodeOf(kv, env);
+  const isAdmin = sameCode(given, adminCode);
   let myEglise = "";
   if (!isAdmin) {
     const found = churches.find((c) => c && c.code && c.code === given);
@@ -278,6 +306,26 @@ async function handleApi(request, env) {
       : [];
     await kv.put("churches", JSON.stringify(arr));
     return json({ ok: true, churches: arr, eglises: arr.map((c) => c.name) });
+  }
+  // Changer le code d'admin depuis l'application — ADMIN uniquement.
+  // Le nouveau code est rangé dans le KV ; à partir de là, lui seul ouvre.
+  if (method === "POST" && path.endsWith("/admincode")) {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const actuel = clean(body && body.actuel);
+    const nouveau = clean(body && body.nouveau).trim();
+    if (!sameCode(actuel, adminCode)) return json({ error: "code_actuel_faux" }, 403);
+    if (nouveau.length < CODE_MIN) return json({ error: "trop_court", mini: CODE_MIN }, 400);
+    if (sameCode(nouveau, adminCode)) return json({ error: "identique" }, 400);
+    // Un code d'admin ne doit pas être aussi celui d'une église : sa responsable
+    // deviendrait administratrice sans que personne l'ait voulu.
+    if (churches.some((c) => c && c.code && sameCode(c.code, nouveau))) return json({ error: "deja_utilise" }, 400);
+    await kv.put("admin_code", nouveau);
+    const r = json({ ok: true });
+    // Le cookie suit, sinon l'ouverture d'un PDF juste après resterait sur l'ancien code.
+    r.headers.append("set-cookie", "capteur_code=" + encodeURIComponent(nouveau) + "; Path=/; Max-Age=43200; SameSite=Lax; HttpOnly");
+    return r;
   }
   return json({ error: "not_found" }, 404);
 }

@@ -1,0 +1,36 @@
+QUATRE FICHIERS A DEPOSER SUR GITHUB
+====================================
+
+Depot : github.com/takiune-afk/hinneni-capteur   (branche main)
+Cloudflare redeploie tout seul apres chaque depot.
+
+CE QU'IL FAUT FAIRE
+-------------------
+1. Ouvre https://github.com/takiune-afk/hinneni-capteur
+2. Bouton "Add file" en haut a droite  ->  "Upload files"
+3. Fais glisser LES QUATRE fichiers de ce dossier (pas le dossier : les fichiers)
+4. En bas, bouton vert "Commit changes"
+5. Attends deux minutes. Cloudflare redeploie tout seul.
+
+index.html et _worker.js remplacent ceux qui existent deja.
+portrait.webp et fleurs.webp sont nouveaux.
+
+NE DEPOSE PAS le fichier functions/api/_middleware.js du zip precedent :
+il ne sert a rien ici. Quand un _worker.js existe, Cloudflare ignore le
+dossier functions. Je m'etais trompe, la correction est dans _worker.js.
+
+ENSUITE
+-------
+Dans l'application : Reglages -> Ton code d'admin.
+Code actuel, nouveau code (dix caracteres au moins), repetition, valider.
+
+ATTENTION : des que tu changes le code, l'ancien ne marche plus.
+Note le nouveau avant de fermer la page.
+
+Si tu le perds, la porte se rouvre en supprimant une cle :
+  npx wrangler kv key delete admin_code --binding CAPTEUR_KV --remote
+
+SI QUELQUE CHOSE CLOCHE
+-----------------------
+GitHub garde tout. Onglet "Commits" du depot, tu reviens a la version
+precedente, et Cloudflare redeploie l'ancienne.
