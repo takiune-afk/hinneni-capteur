@@ -20,6 +20,9 @@
 //   - majuscules, espaces, tirets et accents ne comptent pas à la saisie ;
 //   - un nouveau code remplace l'ancien tout de suite (et coupe le lien Telegram de l'église) ;
 //   - 8 essais ratés depuis la même adresse = 15 minutes d'attente.
+// Le code d'admin oublié : un « code de secours » (créé dans Réglages, montré une seule fois,
+// gardé en empreinte sous « admin_secours ») permet de choisir un nouveau code d'admin depuis
+// la porte d'entrée, sans passer par Cloudflare. Il ne sert qu'une fois : un nouveau le remplace.
 
 const INSCR_FIELDS = ["prenom", "nom", "eglise", "telephone", "email", "remarques"];
 
@@ -118,6 +121,17 @@ async function empreinte(salt, code) {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + norm(code))));
 }
 function newChurchId() { return "e" + sel().slice(0, 10); }
+// Le code de secours : trois mots + six chiffres (2 milliards de possibilités).
+function nouveauSecours() {
+  const m = []; while (m.length < 3) { const w = MOTS[hasard(MOTS.length)]; if (!m.includes(w)) m.push(w); }
+  return m.join("-") + "-" + String(hasard(1000000)).padStart(6, "0");
+}
+async function creeSecours(kv) {
+  const code = nouveauSecours(), salt = sel();
+  await kv.put("admin_secours", JSON.stringify({ salt, hash: await empreinte(salt, code), depuis: new Date().toISOString().slice(0, 10) }));
+  return code;
+}
+async function lisSecours(kv) { try { return await kv.get("admin_secours", "json"); } catch (e) { return null; } }
 
 // Lit la liste des églises. Si d'anciens codes sont encore en clair, ils sont
 // remplacés une fois pour toutes par leur empreinte (ils continuent de marcher,
@@ -146,7 +160,9 @@ async function trouveEglise(churches, given) {
   return null;
 }
 // Ce que l'admin voit d'une église : jamais le code ni son empreinte.
-function vueEglise(c) { return { id: c.id, name: c.name, aCode: !!c.hash, ancien: !!c.ancien, depuis: c.depuis || "" }; }
+function vueEglise(c) { return { id: c.id, name: c.name, tel: c.tel || "", aCode: !!c.hash, ancien: !!c.ancien, depuis: c.depuis || "" }; }
+// Le numéro WhatsApp de l'animatrice : sert seulement à lui envoyer son code en privé.
+function cleanTel(v) { return clean(v).replace(/[^0-9+ ]/g, "").replace(/\s+/g, " ").trim().slice(0, 20); }
 
 // ---------- Les essais ratés ----------
 const ESSAIS_MAX = 8, ATTENTE = 900; // 8 essais ratés, puis 15 minutes
@@ -296,6 +312,29 @@ async function handleApi(request, env) {
     return json({ ok: true });
   }
 
+  // PORTE PUBLIQUE : code d'admin oublié. On prouve qui on est avec le code de secours.
+  if (method === "POST" && path.endsWith("/adminreset")) {
+    const rk0 = "rl:" + (request.headers.get("cf-connecting-ip") || "inconnue");
+    if (await bloque(kv, rk0)) return json({ error: "trop_d_essais", attente: ATTENTE / 60 }, 429);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const sec = await lisSecours(kv);
+    const donne = clean(body && body.secours), nouveau = clean(body && body.nouveau).trim();
+    if (!sec || !sec.hash || !norm(donne) || !sameCode(await empreinte(sec.salt, donne), sec.hash)) {
+      if (donne) { await rate(kv, rk0); await pause(400); }
+      return json({ error: sec ? "secours_faux" : "pas_de_secours" }, 403);
+    }
+    if (nouveau.length < CODE_MIN) return json({ error: "trop_court", mini: CODE_MIN }, 400);
+    const ch = await chargeEglises(kv);
+    if (await trouveEglise(ch, nouveau)) return json({ error: "deja_utilise" }, 400);
+    if (norm(nouveau) === norm(donne)) return json({ error: "identique" }, 400);
+    await kv.put("admin_code", nouveau);
+    const suivant = await creeSecours(kv); // l'ancien code de secours a servi : il est remplacé
+    const r = json({ ok: true, secours: suivant });
+    r.headers.append("set-cookie", "capteur_code=" + encodeURIComponent(nouveau) + "; Path=/; Max-Age=43200; SameSite=Lax; HttpOnly");
+    return r;
+  }
+
   // --- Authentification par RÔLE ---
   // Admin (env CAPTEUR_CODE) = voit tout. Sinon, le code d'une église = ne voit QUE cette église.
   if (!env.CAPTEUR_CODE) return json({ error: "server_not_configured" }, 500);
@@ -326,6 +365,7 @@ async function handleApi(request, env) {
       eglise: myEglise,
       eglises: churchNames,
       churches: isAdmin ? churches.map(vueEglise) : [], // jamais les codes : ils ne sont pas gardés en clair
+      secours: isAdmin ? (((await lisSecours(kv)) || {}).depuis || "") : undefined,
       entries,
     });
     // Le serveur pose lui-même le cookie du code : ainsi l'ouverture d'un PDF dans un
@@ -378,7 +418,7 @@ async function handleApi(request, env) {
     const entries = mine(await listByPrefix(kv, "entry:"));
     return json({ ok: true, state: { eglises: churchNames, entries } });
   }
-  // Gestion des églises (noms, ordre, retraits) — ADMIN uniquement. Les codes n'y passent pas :
+  // Gestion des églises (noms, numéro de l'animatrice, ordre, retraits) — ADMIN uniquement. Les codes n'y passent pas :
   // chaque église garde le sien, repérée par son identifiant.
   if (method === "POST" && path.endsWith("/roster")) {
     if (!isAdmin) return json({ error: "forbidden" }, 403);
@@ -391,7 +431,8 @@ async function handleApi(request, env) {
       const name = clean(x && x.name).trim();
       if (!name) continue;
       const id = clean(x && x.id).trim();
-      const c = id && avant.get(id) && !vus.has(id) ? Object.assign({}, avant.get(id), { name }) : { id: newChurchId(), name };
+      const tel = cleanTel(x && x.tel);
+      const c = id && avant.get(id) && !vus.has(id) ? Object.assign({}, avant.get(id), { name, tel }) : { id: newChurchId(), name, tel };
       vus.add(c.id); arr.push(c);
     }
     const noms = arr.map((c) => c.name.toLowerCase());
@@ -425,6 +466,12 @@ async function handleApi(request, env) {
     }
     await kv.put("churches", JSON.stringify(churches));
     return json({ ok: true, codes: donnes, churches: churches.map(vueEglise) });
+  }
+  // Créer (ou remplacer) le code de secours — ADMIN uniquement. Montré une seule fois.
+  if (method === "POST" && path.endsWith("/secours")) {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    const code = await creeSecours(kv);
+    return json({ ok: true, secours: code, depuis: new Date().toISOString().slice(0, 10) });
   }
   // Changer le code d'admin depuis l'application — ADMIN uniquement.
   // Le nouveau code est rangé dans le KV ; à partir de là, lui seul ouvre.
