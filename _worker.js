@@ -12,7 +12,11 @@
 //                     et tout le reste fonctionne comme avant. Créé gratuitement via @BotFather.
 //   - TG_SECRET     : (facultatif) secret du webhook Telegram (setWebhook ...&secret_token=...).
 // Stockage KV (binding CAPTEUR_KV). Un enregistrement = une clé :
-//   churches / entry:<id> / inscr:<id> / tgchat:<église> / tgpasteur / admin_code / rl:<ip> / rltg:<chat>
+//   churches / pays / entry:<id> / inscr:<id> / tgchat:<église> / tgpays:<pays> / tgpasteur / admin_code / rl:<ip> / rltg:<chat>
+// Trois niveaux de code :
+//   - le code d'admin général (pasteur) : voit tous les pays et toutes les églises ;
+//   - le code d'un PAYS (coordinateur) : voit et gère seulement les églises de son pays ;
+//   - le code d'une ÉGLISE (animatrice) : voit seulement son église.
 // Les codes des églises (animatrices) :
 //   - créés par le serveur, au hasard : deux mots + quatre chiffres (ex. piano-lotus-4827) ;
 //   - jamais gardés en clair : seule une empreinte (SHA-256 + sel) est rangée dans « churches » ;
@@ -149,6 +153,7 @@ async function chargeEglises(kv) {
   for (const c of arr) {
     if (!c || typeof c !== "object") continue;
     if (!c.id) { c.id = newChurchId(); change = true; }
+    if (!c.pays) { c.pays = "re"; change = true; }
     if (c.code != null) {
       if (String(c.code).trim()) { c.salt = sel(); c.hash = await empreinte(c.salt, c.code); c.ancien = true; c.depuis = ""; }
       delete c.code; change = true;
@@ -167,7 +172,32 @@ async function trouveEglise(churches, given) {
   return null;
 }
 // Ce que l'admin voit d'une église : jamais le code ni son empreinte.
-function vueEglise(c) { return { id: c.id, name: c.name, tel: c.tel || "", aCode: !!c.hash, ancien: !!c.ancien, depuis: c.depuis || "" }; }
+function vueEglise(c) { return { id: c.id, name: c.name, tel: c.tel || "", resp: c.resp || "", pays: c.pays || "re", aCode: !!c.hash, ancien: !!c.ancien, depuis: c.depuis || "" }; }
+
+// ---------- Les pays ----------
+// Chaque pays a un nom, un indicatif téléphonique (262 pour La Réunion, 230 pour Maurice…),
+// et peut recevoir un code de coordinateur. La Réunion existe toujours, sous l'identifiant « re ».
+const PAYS_DEFAUT = [{ id: "re", iso: "RE", name: "La Réunion", en: "Réunion", indicatif: "262" }];
+async function chargePays(kv) {
+  let arr = null;
+  try { arr = await kv.get("pays", "json"); } catch (e) { arr = null; }
+  if (!Array.isArray(arr) || !arr.length) arr = PAYS_DEFAUT.map((x) => Object.assign({}, x));
+  arr = arr.filter((x) => x && x.id && x.name);
+  // Ancienne fiche de La Réunion (avant la liste mondiale) : on complète le nom anglais.
+  for (const x of arr) if (x.id === "re" && !x.en) { x.en = "Réunion"; if (!x.iso) x.iso = "RE"; }
+  return arr;
+}
+function vuePays(x) { return { id: x.id, iso: x.iso || "", name: x.name, en: x.en || x.name, indicatif: x.indicatif || "", resp: x.resp || "", tel: x.tel || "", aCode: !!x.hash, depuis: x.depuis || "" }; }
+async function trouvePays(pays, given) {
+  const g = norm(given);
+  if (g.length < 6) return null;
+  for (const x of pays) if (x && x.hash && x.salt && sameCode(await empreinte(x.salt, g), x.hash)) return x;
+  return null;
+}
+function newPaysId() { return "p" + sel().slice(0, 8); }
+function cleanIndicatif(v) { return digits(v).slice(0, 4); }
+// « Autre (Maurice) » : une femme dont l'église n'est pas dans la liste, dans un pays donné.
+function autreDe(eglise) { const m = String(eglise || "").match(/^Autre \((.+)\)$/); return m ? m[1] : ""; }
 // Le numéro WhatsApp de l'animatrice : sert seulement à lui envoyer son code en privé.
 function cleanTel(v) { return clean(v).replace(/[^0-9+ ]/g, "").replace(/\s+/g, " ").trim().slice(0, 20); }
 
@@ -226,6 +256,17 @@ async function handleApi(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (!kv) return json({ error: "kv_not_bound" }, 500);
 
+  // PORTE PUBLIQUE : la liste des églises, rangée par pays, pour le formulaire d'inscription
+  // de la page publique. Rien d'autre : ni code, ni numéro, ni nom de responsable.
+  if (method === "GET" && path.endsWith("/eglises")) {
+    const pays = await chargePays(kv);
+    const ch = await chargeEglises(kv);
+    const out = pays.map((x) => ({ name: x.name, en: x.en || x.name, eglises: ch.filter((c) => (c.pays || "re") === x.id).map((c) => c.name) })).filter((x) => x.eglises.length);
+    const r = json({ pays: out });
+    r.headers.set("cache-control", "public, max-age=120");
+    return r;
+  }
+
   // PORTE PUBLIQUE : dépôt d'une inscription (jeton d'ingestion)
   if (method === "POST" && path.endsWith("/inscription")) {
     if (!env.INGEST_TOKEN) return json({ error: "ingest_not_configured" }, 500);
@@ -252,10 +293,16 @@ async function handleApi(request, env) {
 
     // Notification Telegram privée à la responsable de l'église. Si l'église n'est pas liée
     // (ou « Autre »), repli sur le pasteur pour qu'il relaie. L'envoi ne bloque jamais la réponse.
+    // Ordre : la responsable de l'église ; sinon le coordinateur de son pays ; sinon le pasteur.
     let chatId = await kv.get("tgchat:" + rec.eglise);
     let head = "🕊️ Nouvelle inscription au suivi · New sign-up";
     if (!chatId) {
-      chatId = await kv.get("tgpasteur");
+      const listeP = await chargePays(kv);
+      const egl = (await chargeEglises(kv)).find((c) => c.name === rec.eglise);
+      const nomAutre = autreDe(rec.eglise);
+      const p = egl ? listeP.find((x) => x.id === (egl.pays || "re")) : (nomAutre ? listeP.find((x) => x.name === nomAutre) : null);
+      if (p) chatId = await kv.get("tgpays:" + p.id);
+      if (!chatId) chatId = await kv.get("tgpasteur");
       head = "⚠️ Inscription à relayer — église « " + (rec.eglise || "?") + " » non liée · Sign-up to pass on: church not linked";
     }
     if (chatId) {
@@ -302,16 +349,22 @@ async function handleApi(request, env) {
         return json({ ok: true });
       }
       if (text === "/start") {
-        await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le pasteur envoie son code administrateur.)\n\nWelcome 🌿\nSend me your church’s code to receive every sign-up from your sisters here.\n(The pastor sends the admin code.)");
+        await tgSend(env, chatId, "Bienvenue 🌿\nEnvoie-moi le code de ton église pour recevoir ici chaque inscription de tes sœurs.\n(Le coordinateur d’un pays envoie son code de coordinateur ; le pasteur, son code administrateur.)\n\nWelcome 🌿\nSend me your church’s code to receive every sign-up from your sisters here.\n(A country coordinator sends their coordinator code; the pastor sends the admin code.)");
       } else if (sameCode(text, await adminCodeOf(kv, env))) {
         await kv.put("tgpasteur", String(chatId));
         await tgSend(env, chatId, "✅ Lié comme pasteur. Tu recevras en secours les inscriptions des églises non liées.\n\n✅ Linked as pastor. As a backup, you will receive sign-ups from churches that are not linked.");
       } else {
         const churches = await chargeEglises(kv);
         const found = await trouveEglise(churches, text);
+        const fp = found ? null : await trouvePays(await chargePays(kv), text);
         if (found) {
           await kv.put("tgchat:" + found.name, String(chatId));
-          await tgSend(env, chatId, "✅ C'est lié : « " + found.name + " ».\nTu recevras ici chaque nouvelle inscription pour ton église.\n\n✅ Linked: “" + found.name + "”.\nYou will receive every new sign-up for your church here.");
+          const bonj = found.resp ? found.resp + ", c" : "C";
+          const hi = found.resp ? found.resp + ", y" : "Y";
+          await tgSend(env, chatId, "✅ " + bonj + "'est lié : « " + found.name + " ».\nTu recevras ici chaque nouvelle inscription pour ton église.\n\n✅ " + hi + "ou are linked: “" + found.name + "”.\nYou will receive every new sign-up for your church here.");
+        } else if (fp) {
+          await kv.put("tgpays:" + fp.id, String(chatId));
+          await tgSend(env, chatId, "✅ Lié comme coordinateur : « " + fp.name + " ».\nTu recevras ici les inscriptions des églises de ton pays qui ne sont pas encore liées.\n\n✅ Linked as coordinator: “" + fp.name + "”.\nYou will receive here the sign-ups from churches in your country that are not linked yet.");
         } else {
           await rate(kv, rk);
           await tgSend(env, chatId, "Code non reconnu. Envoie le code de ton église, le même que pour entrer dans le suivi.\n\nCode not recognised. Send your church’s code, the same one you use to enter the follow-up.");
@@ -335,7 +388,7 @@ async function handleApi(request, env) {
     }
     if (nouveau.length < CODE_MIN) return json({ error: "trop_court", mini: CODE_MIN }, 400);
     const ch = await chargeEglises(kv);
-    if (await trouveEglise(ch, nouveau)) return json({ error: "deja_utilise" }, 400);
+    if (await trouveEglise(ch, nouveau) || await trouvePays(await chargePays(kv), nouveau)) return json({ error: "deja_utilise" }, 400);
     if (norm(nouveau) === norm(donne)) return json({ error: "identique" }, 400);
     await kv.put("admin_code", nouveau);
     const suivant = await creeSecours(kv); // l'ancien code de secours a servi : il est remplacé
@@ -355,25 +408,46 @@ async function handleApi(request, env) {
   let churches = await chargeEglises(kv); // [{id, name, salt, hash, ancien, depuis}]
   const adminCode = await adminCodeOf(kv, env);
   const isAdmin = sameCode(given, adminCode);
-  let myEglise = "";
+  let paysListe = await chargePays(kv);
+  let myEglise = "", monPays = "";
   if (!isAdmin) {
     const found = await trouveEglise(churches, given);
     if (found) myEglise = found.name;
+    else { const fp = await trouvePays(paysListe, given); if (fp) monPays = fp.id; }
   }
-  if (!isAdmin && !myEglise) {
+  // gestion = l'admin général OU un coordinateur de pays
+  const gestion = isAdmin || !!monPays;
+  const nomPays = (id) => ((paysListe.find((x) => x.id === id) || {}).name || "");
+  const dansPortee = (c) => isAdmin || (monPays ? (c.pays || "re") === monPays : c.name === myEglise);
+  if (!isAdmin && !myEglise && !monPays) {
     if (given) { await rate(kv, rk); await pause(400); }
     return json({ error: "unauthorized" }, 401);
   }
-  const churchNames = churches.map((c) => c && c.name).filter(Boolean);
-  const mine = (arr) => (isAdmin ? arr : arr.filter((x) => x.eglise === myEglise));
+  const portee = () => churches.filter(dansPortee);
+  const churchNames = portee().map((c) => c && c.name).filter(Boolean);
+  const mine = (arr) => {
+    if (isAdmin) return arr;
+    if (monPays) { const noms = new Set(churchNames); const autre = "Autre (" + nomPays(monPays) + ")"; return arr.filter((x) => noms.has(x.eglise) || x.eglise === autre); }
+    return arr.filter((x) => x.eglise === myEglise);
+  };
 
   if (method === "GET" && path.endsWith("/state")) {
     const entries = mine(await listByPrefix(kv, "entry:"));
     const r = json({
-      role: isAdmin ? "admin" : "church",
+      role: isAdmin ? "admin" : (monPays ? "pays" : "church"),
       eglise: myEglise,
+      monPays: monPays ? vuePays(paysListe.find((x) => x.id === monPays)) : undefined,
       eglises: churchNames,
-      churches: isAdmin ? churches.map(vueEglise) : [], // jamais les codes : ils ne sont pas gardés en clair
+      churches: gestion ? portee().map(vueEglise) : [], // jamais les codes : ils ne sont pas gardés en clair
+      pays: isAdmin ? paysListe.map(vuePays) : (monPays ? paysListe.filter((x) => x.id === monPays).map(vuePays) : undefined),
+      // L'indicatif téléphonique de chaque église visible (et de « Autre (pays) ») : pour ouvrir WhatsApp
+      // avec le bon numéro, quel que soit le pays de la femme.
+      indicatifs: (() => {
+        const m = {}; const ind = (id) => ((paysListe.find((x) => x.id === (id || "re")) || {}).indicatif || "262");
+        for (const c of portee()) m[c.name] = ind(c.pays);
+        for (const x of paysListe) if (isAdmin || x.id === monPays) m["Autre (" + x.name + ")"] = x.indicatif || "262";
+        return m;
+      })(),
       secours: isAdmin ? (((await lisSecours(kv)) || {}).depuis || "") : undefined,
       entries,
     });
@@ -384,7 +458,7 @@ async function handleApi(request, env) {
   }
   if (method === "GET" && path.endsWith("/inscriptions")) {
     const inscriptions = mine(await listByPrefix(kv, "inscr:"));
-    return json({ inscriptions, role: isAdmin ? "admin" : "church", eglise: myEglise });
+    return json({ inscriptions, role: isAdmin ? "admin" : (monPays ? "pays" : "church"), eglise: myEglise });
   }
 
   // Les documents du pasteur : sur hinneni-fichiers, ils ne sont plus que des fichiers chiffrés
@@ -394,7 +468,7 @@ async function handleApi(request, env) {
   if (method === "GET" && path.endsWith("/pastordoc")) {
     // Ouvert dans le cadre du lecteur : en cas d'échec, une page lisible plutôt que du code.
     const page = (fr, en, st) => new Response('<!doctype html><meta charset="utf-8"><body style="font:17px/1.5 Georgia,serif;color:#3a2a2a;padding:28px;max-width:34em"><p>' + fr + '</p><p style="color:#7a6a5a"><i>' + en + '</i></p>', { status: st, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    if (!isAdmin) return page("Ce document est réservé au code admin.", "This document is for the admin code only.", 403);
+    if (!gestion) return page("Ce document est réservé au code admin.", "This document is for the admin code only.", 403);
     const lang = url.searchParams.get("lang") === "en" ? "en" : "fr";
     const name = (PASTOR[lang] || {})[url.searchParams.get("f") || ""];
     if (!name) return page("Document introuvable.", "Document not found.", 404);
@@ -420,7 +494,7 @@ async function handleApi(request, env) {
   // Téléchargement d'un document du kit — gardé par le code, filtré par rôle.
   if (method === "GET" && path.endsWith("/doc")) {
     const f = url.searchParams.get("f") || "";
-    if (!docAllowed(f, isAdmin)) return json({ error: "forbidden" }, 403);
+    if (!docAllowed(f, gestion)) return json({ error: "forbidden" }, 403);
     const assetUrl = new URL(request.url);
     assetUrl.pathname = "/docs/" + f;
     assetUrl.search = "";
@@ -440,7 +514,7 @@ async function handleApi(request, env) {
     if (!id) return json({ error: "missing_id" }, 400);
     if (!isAdmin) {
       const rec = await kv.get("inscr:" + id, "json");
-      if (!rec || rec.eglise !== myEglise) return json({ error: "forbidden" }, 403);
+      if (!rec || !mine([rec]).length) return json({ error: "forbidden" }, 403);
     }
     await kv.delete("inscr:" + id);
     return json({ ok: true });
@@ -450,8 +524,9 @@ async function handleApi(request, env) {
     try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
     const entry = {};
     for (const f of FIELDS) entry[f] = clean(body[f]);
-    if (!isAdmin) entry.eglise = myEglise; // une responsable remonte forcément pour SON église
+    if (myEglise) entry.eglise = myEglise; // une responsable remonte forcément pour SON église
     if (!clean(entry.eglise).trim()) return json({ error: "missing_eglise" }, 400);
+    if (monPays && !churchNames.includes(entry.eglise)) return json({ error: "forbidden" }, 403);
     entry.id = newId(); entry.ts = String(Date.now());
     await kv.put("entry:" + entry.id, JSON.stringify(entry));
     const entries = mine(await listByPrefix(kv, "entry:"));
@@ -460,51 +535,155 @@ async function handleApi(request, env) {
   // Gestion des églises (noms, numéro de l'animatrice, ordre, retraits) — ADMIN uniquement. Les codes n'y passent pas :
   // chaque église garde le sien, repérée par son identifiant.
   if (method === "POST" && path.endsWith("/roster")) {
-    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    // L'admin général gère toutes les églises ; un coordinateur, seulement celles de son pays
+    // (les églises des autres pays restent telles quelles, il ne les voit même pas).
+    if (!gestion) return json({ error: "forbidden" }, 403);
     let body;
     try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
     const avant = new Map(churches.map((c) => [c.id, c]));
+    const idsPays = new Set(paysListe.map((x) => x.id));
     const vus = new Set();
     const arr = [];
-    for (const x of (Array.isArray(body.churches) ? body.churches : []).slice(0, 100)) {
-      const name = clean(x && x.name).trim();
+    for (const x of (Array.isArray(body.churches) ? body.churches : []).slice(0, 300)) {
+      const name = clean(x && x.name).trim().slice(0, 80);
       if (!name) continue;
+      if (/^autre\b/i.test(name)) return json({ error: "nom_reserve" }, 400);
       const id = clean(x && x.id).trim();
       const tel = cleanTel(x && x.tel);
-      const c = id && avant.get(id) && !vus.has(id) ? Object.assign({}, avant.get(id), { name, tel }) : { id: newChurchId(), name, tel };
+      const resp = clean(x && x.resp).trim().slice(0, 60);
+      let pays = monPays || clean(x && x.pays).trim() || "re";
+      if (!idsPays.has(pays)) return json({ error: "pays_inconnu" }, 400);
+      const old = id && avant.get(id);
+      if (old && !dansPortee(old)) return json({ error: "forbidden" }, 403);
+      const c = old && !vus.has(id) ? Object.assign({}, old, { name, tel, resp, pays }) : { id: newChurchId(), name, tel, resp, pays };
       vus.add(c.id); arr.push(c);
     }
-    const noms = arr.map((c) => c.name.toLowerCase());
+    // Les églises hors de sa portée sont gardées telles quelles.
+    const garde = churches.filter((c) => !dansPortee(c));
+    const tout = isAdmin ? arr : garde.concat(arr);
+    const noms = tout.map((c) => c.name.toLowerCase());
     if (new Set(noms).size !== noms.length) return json({ error: "nom_en_double" }, 400);
-    // Une église retirée de la liste perd aussi son lien Telegram.
-    for (const c of churches) if (!vus.has(c.id)) { try { await kv.delete("tgchat:" + c.name); } catch (e) {} }
-    await kv.put("churches", JSON.stringify(arr));
-    churches = arr;
-    return json({ ok: true, churches: arr.map(vueEglise), eglises: arr.map((c) => c.name) });
+    for (const c of churches) {
+      if (!dansPortee(c)) continue;
+      const n = tout.find((o) => o.id === c.id);
+      if (!n) { try { await kv.delete("tgchat:" + c.name); } catch (e) {} } // église retirée : plus de lien Telegram
+      else if (n.name !== c.name) { // église renommée : le lien Telegram la suit
+        try { const t = await kv.get("tgchat:" + c.name); if (t) { await kv.put("tgchat:" + n.name, t); await kv.delete("tgchat:" + c.name); } } catch (e) {}
+      }
+    }
+    await kv.put("churches", JSON.stringify(tout));
+    churches = tout;
+    const vue = portee();
+    return json({ ok: true, churches: vue.map(vueEglise), eglises: vue.map((c) => c.name) });
   }
-  // Créer (ou remplacer) le code d'une église, ou de toutes — ADMIN uniquement.
+  // Un nouveau code ne doit être ni celui de l'admin, ni celui d'une autre église, ni celui d'un pays.
+  async function codeLibre(exclus) {
+    const nadmin = norm(adminCode);
+    let code;
+    do { code = nouveauCode(); } while (exclus.has(norm(code)) || norm(code) === nadmin
+      || (await trouveEglise(churches, code)) || (await trouvePays(paysListe, code)));
+    exclus.add(norm(code));
+    return code;
+  }
+  // Créer (ou remplacer) le code d'une église, ou de toutes celles de sa portée — admin ou coordinateur.
   // Le code n'est renvoyé qu'ici, une seule fois. L'ancien cesse aussitôt de marcher,
   // et le lien Telegram de l'église est coupé : la nouvelle titulaire du code le refera.
   if (method === "POST" && path.endsWith("/churchcode")) {
-    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    if (!gestion) return json({ error: "forbidden" }, 403);
     let body;
     try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
     const tous = !!(body && body.tous);
     const id = clean(body && body.id);
-    const cibles = churches.filter((c) => tous || c.id === id);
+    const cibles = portee().filter((c) => tous || c.id === id);
     if (!cibles.length) return json({ error: "eglise_inconnue" }, 404);
-    const nadmin = norm(adminCode), jour = new Date().toISOString().slice(0, 10);
+    const jour = new Date().toISOString().slice(0, 10);
     const pris = new Set(), donnes = [];
+    for (const c of cibles) { c.hash = ""; c.salt = ""; } // les anciens codes des cibles ne comptent plus
     for (const c of cibles) {
-      let code;
-      do { code = nouveauCode(); } while (pris.has(norm(code)) || norm(code) === nadmin || (await trouveEglise(churches.filter((o) => !cibles.includes(o)), code)));
-      pris.add(norm(code));
+      const code = await codeLibre(pris);
       c.salt = sel(); c.hash = await empreinte(c.salt, code); c.ancien = false; c.depuis = jour;
       try { await kv.delete("tgchat:" + c.name); } catch (e) {}
-      donnes.push({ id: c.id, name: c.name, code });
+      donnes.push({ id: c.id, name: c.name, resp: c.resp || "", tel: c.tel || "", pays: c.pays || "re", code });
     }
     await kv.put("churches", JSON.stringify(churches));
-    return json({ ok: true, codes: donnes, churches: churches.map(vueEglise) });
+    return json({ ok: true, codes: donnes, churches: portee().map(vueEglise) });
+  }
+  // Les pays (nom, indicatif, coordinateur) — ADMIN GÉNÉRAL uniquement.
+  if (method === "POST" && path.endsWith("/pays")) {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const avant = new Map(paysListe.map((x) => [x.id, x]));
+    const vus = new Set(), arr = [];
+    for (const x of (Array.isArray(body.pays) ? body.pays : []).slice(0, 40)) {
+      const name = clean(x && x.name).trim().slice(0, 60);
+      if (!name) continue;
+      const id = clean(x && x.id).trim();
+      const indicatif = cleanIndicatif(x && x.indicatif);
+      if (!indicatif) return json({ error: "indicatif_manquant", pays: name }, 400);
+      const prec = (id && avant.get(id)) || {};
+      const iso = String((x && x.iso) || prec.iso || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
+      const en = clean(x && x.en).trim().slice(0, 60) || (prec.name === name && prec.en) || name;
+      const champs = { name, en, iso, indicatif, resp: clean(x && x.resp).trim().slice(0, 60), tel: cleanTel(x && x.tel) };
+      const p = id && avant.get(id) && !vus.has(id) ? Object.assign({}, avant.get(id), champs) : Object.assign({ id: newPaysId() }, champs);
+      vus.add(p.id); arr.push(p);
+    }
+    if (!arr.length) return json({ error: "aucun_pays" }, 400);
+    const noms = arr.map((x) => x.name.toLowerCase());
+    if (new Set(noms).size !== noms.length) return json({ error: "nom_en_double" }, 400);
+    for (const x of paysListe) if (!vus.has(x.id)) {
+      if (churches.some((c) => (c.pays || "re") === x.id)) return json({ error: "pays_non_vide", pays: x.name }, 400);
+      try { await kv.delete("tgpays:" + x.id); } catch (e) {}
+    }
+    await kv.put("pays", JSON.stringify(arr));
+    paysListe = arr;
+    return json({ ok: true, pays: arr.map(vuePays) });
+  }
+  // Créer (ou remplacer) le code d'un coordinateur de pays — ADMIN GÉNÉRAL uniquement. Montré une seule fois.
+  if (method === "POST" && path.endsWith("/payscode")) {
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const x = paysListe.find((o) => o.id === clean(body && body.id));
+    if (!x) return json({ error: "pays_inconnu" }, 404);
+    x.hash = ""; x.salt = "";
+    const code = await codeLibre(new Set());
+    x.salt = sel(); x.hash = await empreinte(x.salt, code); x.depuis = new Date().toISOString().slice(0, 10);
+    try { await kv.delete("tgpays:" + x.id); } catch (e) {}
+    await kv.put("pays", JSON.stringify(paysListe));
+    return json({ ok: true, code, pays: vuePays(x), tous: paysListe.map(vuePays) });
+  }
+  // L'état du bot Telegram : son nom, son branchement, et quelles églises sont liées.
+  if (method === "GET" && path.endsWith("/tginfo")) {
+    if (!gestion) return json({ error: "forbidden" }, 403);
+    const out = { actif: !!env.TG_TOKEN, bot: "", webhook: "", branche: false, erreur: "" };
+    if (env.TG_TOKEN) {
+      const appel = async (m) => {
+        try {
+          const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 5000);
+          const r = await fetch("https://api.telegram.org/bot" + env.TG_TOKEN + "/" + m, { signal: ctrl.signal });
+          clearTimeout(t); const j = await r.json(); return j && j.ok ? j.result : null;
+        } catch (e) { return null; }
+      };
+      const me = await appel("getMe");
+      if (me && me.username) out.bot = me.username;
+      const wh = await appel("getWebhookInfo");
+      if (wh) {
+        out.webhook = wh.url || "";
+        out.branche = /\/api\/tg$/.test(out.webhook);
+        out.erreur = wh.last_error_message || "";
+      }
+    }
+    out.eglises = [];
+    for (const c of portee()) out.eglises.push({ id: c.id, name: c.name, lie: !!(await kv.get("tgchat:" + c.name)) });
+    if (isAdmin) {
+      out.pasteur = !!(await kv.get("tgpasteur"));
+      out.pays = [];
+      for (const x of paysListe) out.pays.push({ id: x.id, name: x.name, en: x.en || x.name, lie: !!(await kv.get("tgpays:" + x.id)) });
+    } else if (monPays) {
+      out.pays = [{ id: monPays, name: nomPays(monPays), en: ((paysListe.find((o) => o.id === monPays) || {}).en) || nomPays(monPays), lie: !!(await kv.get("tgpays:" + monPays)) }];
+    }
+    return json(out);
   }
   // Créer (ou remplacer) le code de secours — ADMIN uniquement. Montré une seule fois.
   if (method === "POST" && path.endsWith("/secours")) {
@@ -525,7 +704,7 @@ async function handleApi(request, env) {
     if (sameCode(nouveau, adminCode)) return json({ error: "identique" }, 400);
     // Un code d'admin ne doit pas être aussi celui d'une église : sa responsable
     // deviendrait administratrice sans que personne l'ait voulu.
-    if (await trouveEglise(churches, nouveau)) return json({ error: "deja_utilise" }, 400);
+    if (await trouveEglise(churches, nouveau) || await trouvePays(paysListe, nouveau)) return json({ error: "deja_utilise" }, 400);
     await kv.put("admin_code", nouveau);
     const r = json({ ok: true });
     // Le cookie suit, sinon l'ouverture d'un PDF juste après resterait sur l'ancien code.

@@ -411,6 +411,19 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
 .lienbtn{all:unset;cursor:pointer;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 .lienbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #ro label{text-align:left}
+/* ---------- pays, responsables, Telegram ---------- */
+.chrow{display:flex!important;flex-wrap:wrap;gap:10px;align-items:center;padding-bottom:12px;border-bottom:1px solid var(--rule)}
+.chrow>input,.chrow>select{flex:1 1 170px;min-width:0;width:auto}
+.chrow .py_ind{flex:0 1 120px}
+.chrow .chdel,.chrow .pydel{flex:0 0 auto}
+.tgbox{border:1px solid var(--rule);background:var(--card);padding:16px 18px;margin:12px 0}
+.tgbot{font-family:var(--serif);font-size:20px;font-weight:700;color:var(--accent);margin:0 0 4px}
+.tgsteps{margin:10px 0 0;padding-left:22px;font-size:15px;line-height:1.55}
+.tgsteps li{margin:0 0 6px}
+.tgliste{list-style:none;margin:12px 0 0;padding:0;border:1px solid var(--rule);background:var(--card)}
+.tgliste li{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;font-size:15px}
+.tgliste li+li{border-top:1px solid var(--rule)}
+.tgok{color:var(--vert);font-weight:600}.tgnon{color:var(--or);font-weight:600}
 
 /* ---------- FR / EN ---------- */
 .top-d{display:flex;align-items:center;gap:10px}
@@ -469,7 +482,10 @@ function appFR(){
   var CODEK="capteur_code";
   var state={eglises:[],entries:[],churches:[]};
   var inscriptions=[];
-  var role="", myEglise="";
+  var role="", myEglise="", monPays=null;
+  // « gérer » : l'admin général ou un coordinateur de pays (qui ne voit que son pays).
+  function gere(){return role==="admin"||role==="pays";}
+  var tgInfo=null, tgCharge=false; // l'état du bot Telegram, lu à la demande
   var tab="dash";
 
   function getCode(){try{return sessionStorage.getItem(CODEK)||"";}catch(e){return "";}}
@@ -498,7 +514,7 @@ function appFR(){
     var r=await fetch(path,opts);
     if(r.status===401){var e=new Error("unauthorized");e.code="unauthorized";throw e;}
     if(r.status===429){var e3=new Error("trop");e3.code="trop";throw e3;}
-    if(!r.ok){var e2=new Error("http");e2.code="http";e2.status=r.status;throw e2;}
+    if(!r.ok){var e2=new Error("http");e2.code="http";e2.status=r.status;try{e2.body=await r.json();}catch(x){e2.body={};}throw e2;}
     return r.json();
   }
 
@@ -549,14 +565,14 @@ function appFR(){
     var s=summary();
     var h='<section><h2>'+esc(moisLabel(s.cur)||'Ce mois')+'</h2>'
       +'<p class="lead">Ce que les fiches de ce mois disent, et rien de plus.</p><div class="cards">';
-    if(role==="admin"){
+    if(gere()){
       h+='<div class="kpi c1"><div class="k">Églises qui ont envoyé leur fiche</div><div class="v">'+s.nbChurches+(s.rosterN?' <span class="det" style="font-size:21px">/ '+s.rosterN+'</span>':'')+'</div><div class="n">'+s.curCount+' fiche'+(s.curCount>1?'s':'')+' reçue'+(s.curCount>1?'s':'')+'</div></div>';
     } else {
       h+='<div class="kpi c1"><div class="k">Fiche du mois envoyée ?</div><div class="v">'+(s.curCount?'Oui':'Pas encore')+'</div><div class="n">'+(s.curCount?(s.curCount+' fiche'+(s.curCount>1?'s':'')+' ce mois'):'Touche « Ma fiche » pour la remplir')+'</div></div>';
     }
     h+='<div class="kpi c2"><div class="k">Sœurs présentes</div><div class="v">'+s.pres+'</div><div class="n">au total ce mois</div></div>';
     h+='<div class="kpi c3"><div class="k">Nouvelles venues</div><div class="v">'+s.nouv+'</div><div class="n">arrivées ce mois</div></div>';
-    if(role==="admin"){
+    if(gere()){
       var reg=s.regChurches||[];var repN=s.nbChurches;
       var col=reg.length===0?'var(--vert)':(reg.length>=3?'var(--crit)':'var(--or)');
       var regV=repN?(reg.length+' <span class="det" style="font-size:21px">/ '+repN+'</span>'):'—';
@@ -567,7 +583,7 @@ function appFR(){
       var mbTxt=mb==null?'—':('<span class="pill '+pillClass(Math.round(mb))+'">'+mb.toFixed(0)+'</span>');
       h+='<div class="kpi c4"><div class="k">Se regrouper avec d’autres églises ?</div><div class="v">'+mbTxt+'</div><div class="n"><span class="det">1 = non, 5 = urgent</span></div></div></div>';
     }
-    if(role==="admin"&&s.rosterN){
+    if(gere()&&s.rosterN){
       if(s.manquantes.length)h+='<div class="alert">Pas encore de fiche du mois pour : <strong>'+s.manquantes.map(esc).join(', ')+'</strong>.</div>';
       else h+='<div class="alert ok">Les '+s.rosterN+' églises ont envoyé leur fiche ce mois.</div>';
     }
@@ -576,8 +592,8 @@ function appFR(){
     var gh=groupHealth();
     if(gh) h+='<section>'+gh+'</section>';
 
-    h+='<section><h2>'+(role==="admin"?'Toutes les fiches du mois':'Mes fiches du mois')+' <span class="count">'+state.entries.length+' fiche'+(state.entries.length>1?'s':'')+'</span></h2>';
-    if(!state.entries.length)return h+'<p class="empty">Aucune fiche pour l\'instant. Touche « '+(role==="admin"?'Une fiche':'Ma fiche')+' » pour en remplir une.</p></section>';
+    h+='<section><h2>'+(gere()?'Toutes les fiches du mois':'Mes fiches du mois')+' <span class="count">'+state.entries.length+' fiche'+(state.entries.length>1?'s':'')+'</span></h2>';
+    if(!state.entries.length)return h+'<p class="empty">Aucune fiche pour l\'instant. Touche « '+(gere()?'Une fiche':'Ma fiche')+' » pour en remplir une.</p></section>';
     var rows=state.entries.slice().sort(function(a,b){return (+b.ts||0)-(+a.ts||0);});
     h+='<div class="tablewrap"><table><thead><tr><th>Mois</th><th>Église</th><th>Cercle</th><th>Prés.</th><th>Nouv.</th><th>Besoin</th><th>En bref</th></tr></thead><tbody>';
     rows.forEach(function(e){var brief=[];if(e.coince)brief.push('Coince : '+e.coince);if(e.aTenu)brief.push('A tenu : '+e.aTenu);
@@ -617,17 +633,22 @@ function appFR(){
     +'</div><p class="status err" id="fstatus" role="alert"></p><div class="actions"><button type="submit" class="primary">Envoyer ma fiche du mois</button></div></form></section>';
   }
 
-  // Un numéro de La Réunion écrit « 0692 12 34 56 » devient 262692123456 pour WhatsApp.
+  // Un numéro écrit à la façon du pays devient un numéro international pour WhatsApp :
+  // « 0692 12 34 56 » à La Réunion (262) → 262692123456 ; « 5 712 3456 » à Maurice (230) → 23057123456.
+  // Un numéro qui commence par + ou 00 est déjà international : on le garde.
   function telNum(t){var d=String(t||'').replace(/[^0-9+]/g,'');if(!d)return '';return d;}
-  function waNum(t){var d=String(t||'').replace(/[^0-9]/g,'');if(!d)return '';
-    if(/^00/.test(d))d=d.slice(2); else if(/^0\d{9}$/.test(d))d='262'+d.slice(1);
-    return d.length>=9?d:'';}
+  function indDe(eglise){var m=state.indicatifs||{};return m[eglise]||'262';}
+  function indPays(id){var p=(state.pays||[]).filter(function(x){return x.id===(id||'re');})[0];return (p&&p.indicatif)||'262';}
+  function nomPays(id){var p=(state.pays||[]).filter(function(x){return x.id===(id||'re');})[0];return p?p.name:'';}
+  function waNum(t,ind){var raw=String(t||'').trim();var d=raw.replace(/[^0-9]/g,'');if(!d)return '';ind=String(ind||'262');
+    if(raw.charAt(0)==='+'){}else if(/^00/.test(d))d=d.slice(2);else if(d.indexOf(ind)===0&&d.length>=ind.length+7){}else d=ind+d.replace(/^0/,'');
+    return d.length>=8?d:'';}
   function jour(ts){var d=new Date(+ts||0);if(!(+ts))return '';return d.getDate()+' '+MOIS[d.getMonth()]+' '+d.getFullYear();}
   function femme(r){
-    var tel=telNum(r.telephone),wa=waNum(r.telephone);
+    var tel=telNum(r.telephone),wa=waNum(r.telephone,indDe(r.eglise));
     var nom=((r.prenom||'')+' '+(r.nom||'')).trim()||'Sans nom';
     var h='<li class="femme"><div class="fnom">'+esc(nom)+'</div>'
-      +'<div class="fmeta">Inscrite le '+esc(jour(r.ts))+(role==="admin"&&r.eglise?' · '+esc(r.eglise):'')+'</div>'
+      +'<div class="fmeta">Inscrite le '+esc(jour(r.ts))+(gere()&&r.eglise?' · '+esc(r.eglise):'')+'</div>'
       +(r.telephone?'<div class="ftel">'+esc(r.telephone)+'</div>':'<div class="ftel det">pas de téléphone donné</div>')
       +(r.remarques?'<p class="fmot">« '+esc(r.remarques)+' »</p>':'')
       +'<div class="fbtns">'
@@ -644,7 +665,7 @@ function appFR(){
     var sub=role==="church"?('Les femmes qui ont laissé leur nom pour le suivi. Appelle chacune pour lui donner la date du prochain cercle et sa binôme.'):'Les femmes qui ont laissé leur nom sur la page Me voici, de toutes les églises.';
     var h='<section><h2>'+(role==="church"?'Mes inscrites':'Les inscrites')+' <span class="count">'+list.length+'</span></h2><p class="lead">'+sub+'</p>';
     if(!list.length)return h+'<p class="empty">Personne ne s\'est encore inscrite. Les noms arrivent ici tout seuls quand une femme remplit le formulaire de la page Me voici.</p></section>';
-    if(role==="admin"){
+    if(gere()){
       var by={};list.forEach(function(r){var k=(r.eglise||'(sans église)');(by[k]=by[k]||[]).push(r);});
       var churches=Object.keys(by).sort();
       h+='<div class="cards">';
@@ -664,16 +685,20 @@ function appFR(){
     c=c||{};
     return '<div class="chrow" data-id="'+esc(c.id||'')+'">'
       +'<input class="ch_name" placeholder="Nom de l\'église" aria-label="Nom de l\'église" value="'+esc(c.name||'')+'">'
+      +'<input class="ch_resp" placeholder="Prénom de l\'animatrice" aria-label="Prénom et nom de l\'animatrice" value="'+esc(c.resp||'')+'">'
       +'<input class="ch_tel" type="tel" inputmode="tel" placeholder="WhatsApp de l\'animatrice" aria-label="Numéro WhatsApp de l\'animatrice" value="'+esc(c.tel||'')+'">'
+      +(role==="admin"&&(state.pays||[]).length>1?'<select class="ch_pays" aria-label="Pays">'+paysOpts(c.pays)+'</select>':'')
       +'<button type="button" class="insdel chdel" title="Retirer" aria-label="Retirer cette église">×</button></div>';
   }
+  function paysOpts(sel){return (state.pays||[]).map(function(p){return '<option value="'+esc(p.id)+'"'+(p.id===(sel||'re')?' selected':'')+'>'+esc(p.name)+'</option>';}).join('');}
   function jourFr(iso){if(!iso)return '';var p=String(iso).split('-');return (+p[2])+' '+(MOIS[(+p[1])-1]||'')+' '+p[0];}
   // La ligne d'une église dans « Les codes des animatrices » : jamais le code lui-même.
   function codeRow(c){
     var etat=!c.aCode?'<span class="cs cs-aucun">Pas encore de code</span>'
       :(c.ancien?'<span class="cs cs-ancien">Ancien code, facile à deviner : à renouveler</span>'
       :'<span class="cs cs-ok">Code créé le '+esc(jourFr(c.depuis))+'</span>');
-    var qui=c.tel?'<span class="ctel">Animatrice : '+esc(c.tel)+'</span>':'<span class="ctel ctel-non">Pas de numéro WhatsApp</span>';
+    var qui=c.tel?'<span class="ctel">Animatrice : '+(c.resp?esc(c.resp)+' · ':'')+esc(c.tel)+'</span>':'<span class="ctel ctel-non">'+(c.resp?esc(c.resp)+' · ':'')+'Pas de numéro WhatsApp</span>';
+    if(role==="admin"&&(state.pays||[]).length>1)qui+='<span class="ctel">Pays : '+esc(nomPays(c.pays))+'</span>';
     return '<li class="crow"><div><div class="cnom">'+esc(c.name)+'</div>'+etat+qui+'</div>'
       +'<button type="button" class="pdfbtn cnew" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'" data-a="'+(c.aCode?'1':'')+'">'+(c.aCode?'Réinitialiser le code':'Créer son code')+'</button></li>';
   }
@@ -682,9 +707,11 @@ function appFR(){
   // Le code part en message PRIVÉ, directement chez l'animatrice : le bouton ouvre sa conversation,
   // pas la liste des discussions (où un groupe peut être choisi par erreur).
   function codeCarte(x){
-    var c=(state.churches||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(c.tel);
-    var msg='Bonjour, voici le code de l\'église '+x.name+' pour le suivi Hinneni : '+x.code
+    var c=(state.churches||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(c.tel,indPays(c.pays));
+    var bot=tgInfo&&tgInfo.bot;
+    var msg='Bonjour'+(c.resp?' '+c.resp:'')+', voici le code de l\'église '+x.name+' pour le suivi Hinneni : '+x.code
       +'\n\nOuvre https://hinneni-suivi.pages.dev et entre ce code.'
+      +(bot?'\n\nPour recevoir sur Telegram chaque femme qui s\'inscrit pour ton église : ouvre https://t.me/'+bot+' , touche « Démarrer », puis envoie-lui ce même code.':'')
       +'\n\nCe code est à toi seule : ne le transfère à personne et ne le mets dans aucun groupe. Une fois noté, tu peux effacer ce message.';
     return '<div class="ncode"><p class="ncode-k">Nouveau code · '+esc(x.name)+'</p><p class="ncode-v">'+esc(x.code)+'</p>'
       +(wa
@@ -710,16 +737,109 @@ function appFR(){
     h+='<div class="actions"><button type="button" class="primary" id="secnew">'+(state.secours?'Remplacer mon code de secours':'Créer mon code de secours')+'</button><span class="status" id="secstatus"></span></div></section>';
     return h;
   }
+  // ---------- Les pays et leurs coordinateurs (admin général) ----------
+  var nouveauPaysCode=null; // {id, name, code} montré une seule fois
+  // Liste mondiale des pays : [code ISO, nom français, nom anglais, indicatif] (codes ISO 3166, indicatifs UIT).
+  var LISTE_PAYS=[["AF", "Afghanistan", "Afghanistan", "93"], ["ZA", "Afrique du Sud", "South Africa", "27"], ["AX", "Åland", "Åland Islands", "358"], ["AL", "Albanie", "Albania", "355"], ["DZ", "Algérie", "Algeria", "213"], ["DE", "Allemagne", "Germany", "49"], ["AD", "Andorre", "Andorra", "376"], ["AO", "Angola", "Angola", "244"], ["AI", "Anguilla", "Anguilla", "1"], ["AG", "Antigua-et-Barbuda", "Antigua and Barbuda", "1"], ["SA", "Arabie Saoudite", "Saudi Arabia", "966"], ["AR", "Argentine", "Argentina", "54"], ["AM", "Arménie", "Armenia", "374"], ["AW", "Aruba", "Aruba", "297"], ["AU", "Australie", "Australia", "61"], ["AT", "Autriche", "Austria", "43"], ["AZ", "Azerbaïdjan", "Azerbaijan", "994"], ["BS", "Bahamas", "Bahamas", "1"], ["BH", "Bahreïn", "Bahrain", "973"], ["BD", "Bangladesh", "Bangladesh", "880"], ["BB", "Barbade", "Barbados", "1"], ["BE", "Belgique", "Belgium", "32"], ["BZ", "Belize", "Belize", "501"], ["BJ", "Bénin", "Benin", "229"], ["BM", "Bermudes", "Bermuda", "1"], ["BT", "Bhoutan", "Bhutan", "975"], ["BY", "Biélorussie", "Belarus", "375"], ["BO", "Bolivie", "Bolivia", "591"], ["BQ", "Bonaire, Saint-Eustache et Saba", "Bonaire, Sint Eustatius and Saba", "599"], ["BA", "Bosnie-Herzégovine", "Bosnia and Herzegovina", "387"], ["BW", "Botswana", "Botswana", "267"], ["BR", "Brésil", "Brazil", "55"], ["BN", "Brunei Darussalam", "Brunei Darussalam", "673"], ["BG", "Bulgarie", "Bulgaria", "359"], ["BF", "Burkina Faso", "Burkina Faso", "226"], ["BI", "Burundi", "Burundi", "257"], ["KH", "Cambodge", "Cambodia", "855"], ["CM", "Cameroun", "Cameroon", "237"], ["CA", "Canada", "Canada", "1"], ["CV", "Cap-Vert", "Cape Verde", "238"], ["CL", "Chili", "Chile", "56"], ["CN", "Chine", "China", "86"], ["CY", "Chypre", "Cyprus", "357"], ["CO", "Colombie", "Colombia", "57"], ["KM", "Comores", "Comoros", "269"], ["KP", "Corée du Nord", "North Korea", "850"], ["KR", "Corée du Sud", "South Korea", "82"], ["CR", "Costa Rica", "Costa Rica", "506"], ["CI", "Côte d'Ivoire", "Cote d'Ivoire", "225"], ["HR", "Croatie", "Croatia", "385"], ["CU", "Cuba", "Cuba", "53"], ["CW", "Curaçao", "Curaçao", "599"], ["DK", "Danemark", "Denmark", "45"], ["DJ", "Djibouti", "Djibouti", "253"], ["DM", "Dominique", "Dominica", "1"], ["EG", "Égypte", "Egypt", "20"], ["SV", "El Salvador", "El Salvador", "503"], ["AE", "Émirats Arabes Unis", "United Arab Emirates", "971"], ["EC", "Équateur", "Ecuador", "593"], ["ER", "Érythrée", "Eritrea", "291"], ["ES", "Espagne", "Spain", "34"], ["EE", "Estonie", "Estonia", "372"], ["SZ", "Eswatini", "Eswatini", "268"], ["US", "États-Unis", "United States", "1"], ["ET", "Éthiopie", "Ethiopia", "251"], ["FJ", "Fidji", "Fiji", "679"], ["FI", "Finlande", "Finland", "358"], ["FR", "France", "France", "33"], ["GA", "Gabon", "Gabon", "241"], ["GM", "Gambie", "The Gambia", "220"], ["GE", "Géorgie", "Georgia", "995"], ["GH", "Ghana", "Ghana", "233"], ["GI", "Gibraltar", "Gibraltar", "350"], ["GR", "Grèce", "Greece", "30"], ["GD", "Grenade", "Grenada", "1"], ["GL", "Groenland", "Greenland", "299"], ["GP", "Guadeloupe", "Guadeloupe", "590"], ["GU", "Guam", "Guam", "1"], ["GT", "Guatemala", "Guatemala", "502"], ["GG", "Guernesey", "Guernsey", "44"], ["GN", "Guinée", "Guinea", "224"], ["GQ", "Guinée équatoriale", "Equatorial Guinea", "240"], ["GW", "Guinée-Bissau", "Guinea-Bissau", "245"], ["GY", "Guyana", "Guyana", "592"], ["GF", "Guyane française", "French Guiana", "594"], ["HT", "Haïti", "Haiti", "509"], ["HN", "Honduras", "Honduras", "504"], ["HK", "Hong Kong", "Hong Kong", "852"], ["HU", "Hongrie", "Hungary", "36"], ["CX", "Île Christmas", "Christmas Island", "61"], ["IM", "Île de Man", "Isle of Man", "44"], ["NF", "Île Norfolk", "Norfolk Island", "672"], ["KY", "Îles Caïmans", "Cayman Islands", "1"], ["CC", "Îles Cocos", "Cocos Islands", "61"], ["CK", "Îles Cook", "Cook Islands", "682"], ["FO", "Îles Féroé", "Faroe Islands", "298"], ["FK", "Îles Malouines", "Falkland Islands", "500"], ["MP", "Îles Mariannes du Nord", "Northern Mariana Islands", "1"], ["MH", "Îles Marshall", "Marshall Islands", "692"], ["SB", "Îles Salomon", "Solomon Islands", "677"], ["TC", "Îles Turques-et-Caïques", "Turks and Caicos Islands", "1"], ["VI", "Îles Vierges américaines", "US Virgin Islands", "1"], ["VG", "Îles Vierges britanniques", "British Virgin Islands", "1"], ["IN", "Inde", "India", "91"], ["ID", "Indonésie", "Indonesia", "62"], ["IQ", "Irak", "Iraq", "964"], ["IR", "Iran", "Iran", "98"], ["IE", "Irlande", "Ireland", "353"], ["IS", "Islande", "Iceland", "354"], ["IL", "Israël", "Israel", "972"], ["IT", "Italie", "Italy", "39"], ["JM", "Jamaïque", "Jamaica", "1"], ["JP", "Japon", "Japan", "81"], ["JE", "Jersey", "Jersey", "44"], ["JO", "Jordanie", "Jordan", "962"], ["KZ", "Kazakhstan", "Kazakhstan", "7"], ["KE", "Kenya", "Kenya", "254"], ["KG", "Kirghizistan", "Kyrgyzstan", "996"], ["KI", "Kiribati", "Kiribati", "686"], ["XK", "Kosovo", "Kosovo", "383"], ["KW", "Koweït", "Kuwait", "965"], ["RE", "La Réunion", "Réunion", "262"], ["LA", "Laos", "Laos", "856"], ["LS", "Lesotho", "Lesotho", "266"], ["LV", "Lettonie", "Latvia", "371"], ["LB", "Liban", "Lebanon", "961"], ["LR", "Libéria", "Liberia", "231"], ["LY", "Libye", "Libya", "218"], ["LI", "Liechtenstein", "Liechtenstein", "423"], ["LT", "Lituanie", "Lithuania", "370"], ["LU", "Luxembourg", "Luxembourg", "352"], ["MO", "Macao", "Macao", "853"], ["MK", "Macédoine du Nord", "North Macedonia", "389"], ["MG", "Madagascar", "Madagascar", "261"], ["MY", "Malaisie", "Malaysia", "60"], ["MW", "Malawi", "Malawi", "265"], ["MV", "Maldives", "Maldives", "960"], ["ML", "Mali", "Mali", "223"], ["MT", "Malte", "Malta", "356"], ["MA", "Maroc", "Morocco", "212"], ["MQ", "Martinique", "Martinique", "596"], ["MU", "Maurice", "Mauritius", "230"], ["MR", "Mauritanie", "Mauritania", "222"], ["YT", "Mayotte", "Mayotte", "262"], ["MX", "Mexique", "Mexico", "52"], ["FM", "Micronésie", "Micronesia", "691"], ["MD", "Moldavie", "Moldova", "373"], ["MC", "Monaco", "Monaco", "377"], ["MN", "Mongolie", "Mongolia", "976"], ["ME", "Monténégro", "Montenegro", "382"], ["MS", "Montserrat", "Montserrat", "1"], ["MZ", "Mozambique", "Mozambique", "258"], ["MM", "Myanmar", "Myanmar", "95"], ["NA", "Namibie", "Namibia", "264"], ["NR", "Nauru", "Nauru", "674"], ["NP", "Népal", "Nepal", "977"], ["NI", "Nicaragua", "Nicaragua", "505"], ["NE", "Niger", "Niger", "227"], ["NG", "Nigéria", "Nigeria", "234"], ["NU", "Niué", "Niue", "683"], ["NO", "Norvège", "Norway", "47"], ["NC", "Nouvelle-Calédonie", "New Caledonia", "687"], ["NZ", "Nouvelle-Zélande", "New Zealand", "64"], ["IO", "Océan Indien Britannique", "British Indian Ocean Territory", "246"], ["OM", "Oman", "Oman", "968"], ["UG", "Ouganda", "Uganda", "256"], ["UZ", "Ouzbékistan", "Uzbekistan", "998"], ["PK", "Pakistan", "Pakistan", "92"], ["PW", "Palaos", "Palau", "680"], ["PS", "Palestine", "Palestine", "970"], ["PA", "Panama", "Panama", "507"], ["PG", "Papouasie-Nouvelle-Guinée", "Papua New Guinea", "675"], ["PY", "Paraguay", "Paraguay", "595"], ["NL", "Pays-Bas", "Netherlands", "31"], ["PE", "Pérou", "Peru", "51"], ["PH", "Philippines", "Philippines", "63"], ["PL", "Pologne", "Poland", "48"], ["PF", "Polynésie française", "French Polynesia", "689"], ["PR", "Porto Rico", "Puerto Rico", "1"], ["PT", "Portugal", "Portugal", "351"], ["QA", "Qatar", "Qatar", "974"], ["CF", "République centrafricaine", "Central African Republic", "236"], ["CD", "République démocratique du Congo", "Democratic Republic of the Congo", "243"], ["DO", "République dominicaine", "Dominican Republic", "1"], ["CG", "République du Congo", "Republic of the Congo", "242"], ["RO", "Roumanie", "Romania", "40"], ["GB", "Royaume-Uni", "United Kingdom", "44"], ["RU", "Russie", "Russia", "7"], ["RW", "Rwanda", "Rwanda", "250"], ["EH", "Sahara occidental", "Western Sahara", "212"], ["BL", "Saint-Barthélemy", "Saint Barthélemy", "590"], ["KN", "Saint-Christophe-et-Niévès", "Saint Kitts and Nevis", "1"], ["SM", "Saint-Marin", "San Marino", "378"], ["MF", "Saint-Martin (partie française)", "Saint Martin (French part)", "590"], ["SX", "Saint-Martin (partie néerlandaise)", "Sint Maarten (Dutch part)", "1"], ["PM", "Saint-Pierre-et-Miquelon", "Saint Pierre and Miquelon", "508"], ["VC", "Saint-Vincent-et-les-Grenadines", "Saint Vincent and the Grenadines", "1"], ["SH", "Sainte-Hélène", "Saint Helena", "290"], ["LC", "Sainte-Lucie", "Saint Lucia", "1"], ["WS", "Samoa", "Samoa", "685"], ["AS", "Samoa américaines", "American Samoa", "1"], ["ST", "São Tomé-et-Principe", "Sao Tome and Principe", "239"], ["SN", "Sénégal", "Senegal", "221"], ["RS", "Serbie", "Serbia", "381"], ["SC", "Seychelles", "Seychelles", "248"], ["SL", "Sierra Leone", "Sierra Leone", "232"], ["SG", "Singapour", "Singapore", "65"], ["SK", "Slovaquie", "Slovakia", "421"], ["SI", "Slovénie", "Slovenia", "386"], ["SO", "Somalie", "Somalia", "252"], ["SD", "Soudan", "Sudan", "249"], ["SS", "Soudan du Sud", "South Sudan", "211"], ["LK", "Sri Lanka", "Sri Lanka", "94"], ["SE", "Suède", "Sweden", "46"], ["CH", "Suisse", "Switzerland", "41"], ["SR", "Suriname", "Suriname", "597"], ["SJ", "Svalbard et Île Jan Mayen", "Svalbard and Jan Mayen", "47"], ["SY", "Syrie", "Syria", "963"], ["TJ", "Tadjikistan", "Tajikistan", "992"], ["TW", "Taïwan", "Taiwan", "886"], ["TZ", "Tanzanie", "Tanzania", "255"], ["TD", "Tchad", "Chad", "235"], ["CZ", "Tchéquie", "Czechia", "420"], ["TH", "Thaïlande", "Thailand", "66"], ["TL", "Timor-Leste", "Timor-Leste", "670"], ["TG", "Togo", "Togo", "228"], ["TK", "Tokelau", "Tokelau", "690"], ["TO", "Tonga", "Tonga", "676"], ["TT", "Trinité-et-Tobago", "Trinidad and Tobago", "1"], ["TN", "Tunisie", "Tunisia", "216"], ["TM", "Turkménistan", "Turkmenistan", "993"], ["TR", "Turquie", "Türkiye", "90"], ["TV", "Tuvalu", "Tuvalu", "688"], ["UA", "Ukraine", "Ukraine", "380"], ["UY", "Uruguay", "Uruguay", "598"], ["VU", "Vanuatu", "Vanuatu", "678"], ["VA", "Vatican", "Vatican City", "39"], ["VE", "Venezuela", "Venezuela", "58"], ["VN", "Vietnam", "Vietnam", "84"], ["WF", "Wallis-et-Futuna", "Wallis and Futuna", "681"], ["YE", "Yémen", "Yemen", "967"], ["ZM", "Zambie", "Zambia", "260"], ["ZW", "Zimbabwe", "Zimbabwe", "263"]];
+  function paysParIso(iso){for(var i=0;i<LISTE_PAYS.length;i++)if(LISTE_PAYS[i][0]===iso)return LISTE_PAYS[i];return null;}
+  function isoDe(p){if(p.iso&&paysParIso(p.iso))return p.iso;var n=String(p.name||'').trim().toLowerCase();if(!n)return '';
+    for(var i=0;i<LISTE_PAYS.length;i++){var x=LISTE_PAYS[i];if(x[1].toLowerCase()===n||x[2].toLowerCase()===n||(x[0]==='RE'&&n==='réunion'))return x[0];}return '';}
+  function paysSelect(p){var iso=isoDe(p),h='<select class="py_iso" aria-label="Pays ou île"><option value="">Choisir le pays…</option>';
+    if(p.name&&!iso)h+='<option value="~" selected>'+esc(p.name)+' (saisi à la main)</option>';
+    LISTE_PAYS.forEach(function(x){h+='<option value="'+x[0]+'"'+(x[0]===iso?' selected':'')+'>'+esc(x[1])+'</option>';});return h+'</select>';}
+  function paysRow(p){
+    p=p||{};
+    return '<div class="chrow pyrow" data-id="'+esc(p.id||'')+'" data-name="'+esc(p.name||'')+'" data-en="'+esc(p.en||'')+'">'
+      +paysSelect(p)
+      +'<input class="py_ind" inputmode="numeric" placeholder="Indicatif (ex. : 230)" aria-label="Indicatif téléphonique" value="'+esc(p.indicatif||'')+'">'
+      +'<input class="py_resp" placeholder="Coordinateur (prénom, nom)" aria-label="Nom du coordinateur" value="'+esc(p.resp||'')+'">'
+      +'<input class="py_tel" type="tel" inputmode="tel" placeholder="WhatsApp du coordinateur" aria-label="Numéro WhatsApp du coordinateur" value="'+esc(p.tel||'')+'">'
+      +'<button type="button" class="insdel pydel" title="Retirer" aria-label="Retirer ce pays">×</button></div>';
+  }
+  function paysCodeRow(p){
+    var etat=p.aCode?'<span class="cs cs-ok">Code créé le '+esc(jourFr(p.depuis))+'</span>':'<span class="cs cs-aucun">Pas encore de code de coordinateur</span>';
+    var n=(state.churches||[]).filter(function(c){return (c.pays||'re')===p.id;}).length;
+    return '<li class="crow"><div><div class="cnom">'+esc(p.name)+' <span class="det">· +'+esc(p.indicatif||'')+' · '+n+' église'+(n>1?'s':'')+'</span></div>'+etat
+      +'<span class="ctel">'+(p.resp?'Coordinateur : '+esc(p.resp)+(p.tel?' · '+esc(p.tel):''):'Pas encore de coordinateur')+'</span></div>'
+      +'<button type="button" class="pdfbtn pynew" data-id="'+esc(p.id)+'" data-name="'+esc(p.name)+'" data-a="'+(p.aCode?'1':'')+'">'+(p.aCode?'Réinitialiser son code':'Créer son code')+'</button></li>';
+  }
+  function paysCarte(x){
+    var p=(state.pays||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(p.tel,p.indicatif), bot=tgInfo&&tgInfo.bot;
+    var msg='Bonjour'+(p.resp?' '+p.resp:'')+', voici ton code de coordinateur du suivi Hinneni pour '+x.name+' : '+x.code
+      +'\n\nOuvre https://hinneni-suivi.pages.dev et entre ce code. Tu verras les églises de ton pays : tu peux les ajouter, puis créer et envoyer le code de chaque animatrice (onglet « Réglages »).'
+      +(bot?'\n\nTelegram : ouvre https://t.me/'+bot+' , touche « Démarrer », puis envoie-lui ce même code. Tu recevras les inscriptions des églises de ton pays qui ne sont pas encore liées.':'')
+      +'\n\nCe code est à toi seul : ne le transfère à personne et ne le mets dans aucun groupe.';
+    return '<div class="ncodes" id="npays"><p class="ncodes-t">À envoyer maintenant</p><p class="ncodes-d">Ce code ne sera plus affiché quand tu quitteras cet écran.</p>'
+      +'<div class="ncode"><p class="ncode-k">Code du coordinateur · '+esc(x.name)+'</p><p class="ncode-v">'+esc(x.code)+'</p>'
+      +(wa?'<div class="ncode-b"><button type="button" class="pdfbtn ccopie" data-code="'+esc(x.code)+'">Copier</button>'
+          +'<a class="fbtn wa" href="https://wa.me/'+esc(wa)+'?text='+encodeURIComponent(msg)+'" target="_blank" rel="noopener">Envoyer au coordinateur, en privé</a></div>'
+        :'<p class="ncode-sans">Pas de numéro pour ce coordinateur. Copie le code et envoie-le-lui <b>en message privé, jamais dans un groupe</b>.</p>'
+          +'<div class="ncode-b"><button type="button" class="pdfbtn ccopie" data-code="'+esc(x.code)+'">Copier</button></div>')
+      +'</div></div>';
+  }
+  function renderPays(){
+    var ps=state.pays||[];
+    return '<section id="pays"><h2>Les pays et leurs coordinateurs</h2>'
+      +'<p class="lead">Le suivi peut servir hors de La Réunion. Chaque pays (ou île) a son <strong>indicatif téléphonique</strong>, pour que les boutons WhatsApp appellent le bon numéro, et peut avoir un <strong>coordinateur</strong>. Avec son code, le coordinateur ne voit que les églises de son pays : il les ajoute et crée le code de chaque animatrice. Toi, tu vois tout.</p>'
+      +'<form id="pyform"><div id="pyrows">'+(ps.length?ps.map(paysRow).join(''):paysRow())+'</div>'
+      +'<div class="actions" style="margin-top:6px"><button type="button" id="pyadd" class="primary vert">+ Ajouter un pays</button></div>'
+      +'<div class="actions"><button type="submit" class="primary">Enregistrer les pays</button><span class="status" id="pystatus"></span></div></form>'
+      +(nouveauPaysCode?paysCarte(nouveauPaysCode):'')
+      +(ps.length?'<ul class="crows">'+ps.map(paysCodeRow).join('')+'</ul>':'')
+      +'<p class="det" style="margin-top:10px">Choisis le pays dans la liste : son indicatif se remplit tout seul, et son nom s’affichera en anglais pour les sœurs qui lisent la page en anglais. Une île rattachée à un pays (Rodrigues pour Maurice, par exemple) passe par ce pays.</p>'
+      +'</section>';
+  }
+  // ---------- Telegram : mode d'emploi et état des liaisons ----------
+  function renderTg(){
+    var h='<section id="tg"><h2>Les alertes Telegram</h2>'
+      +'<p class="lead">Quand une femme s\'inscrit sur la page Me voici, le bot Telegram envoie aussitôt son prénom et son numéro <strong>à l\'animatrice de son église</strong>, en message privé. Rien à surveiller : l\'inscription arrive toute seule sur son téléphone. Cela marche de la même façon à La Réunion et dans les autres pays.</p>';
+    if(!tgInfo)return h+'<p class="det">Lecture de l\'état du bot…</p></section>';
+    if(!tgInfo.actif)return h+'<div class="alert">Le bot n\'est pas branché sur ce suivi : le secret <b>TG_TOKEN</b> manque dans Cloudflare. Tout le reste fonctionne, mais aucune alerte n\'est envoyée.</div></section>';
+    var bot=tgInfo.bot;
+    h+='<div class="tgbox"><p class="tgbot">'+(bot?'<a href="https://t.me/'+esc(bot)+'" target="_blank" rel="noopener">@'+esc(bot)+'</a>':'Bot sans nom lisible')+'</p>'
+      +(tgInfo.branche?'<span class="cs cs-ok">Relié à ce suivi : les messages arrivent.</span>'
+        :'<span class="cs cs-ancien">Le bot n\'est pas relié à ce suivi (webhook). Les codes envoyés au bot resteront sans réponse.</span>')
+      +(tgInfo.erreur?'<p class="det">Dernière erreur signalée par Telegram : '+esc(tgInfo.erreur)+'</p>':'')+'</div>';
+    h+='<p style="margin:14px 0 4px"><b>Pour l\'animatrice, une seule fois :</b></p><ol class="tgsteps">'
+      +'<li>Sur son téléphone, elle ouvre '+(bot?'<b>t.me/'+esc(bot)+'</b>':'le bot')+' (ou cherche '+(bot?'<b>@'+esc(bot)+'</b>':'son nom')+' dans Telegram) et touche « Démarrer ».</li>'
+      +'<li>Elle envoie au bot <b>le code de son église</b>, le même que pour entrer dans le suivi.</li>'
+      +'<li>Le bot répond « C\'est lié ». Dès lors, chaque inscription pour son église lui arrive en message.</li></ol>'
+      +'<p style="margin:12px 0 4px"><b>Bon à savoir :</b></p><ol class="tgsteps">'
+      +'<li>Une église pas encore liée ? L\'inscription part au <b>coordinateur de son pays</b> s\'il a envoyé son code au bot, sinon <b>au pasteur</b> (code admin). Personne n\'est perdue.</li>'
+      +'<li>Un nouveau code coupe le lien. L\'animatrice envoie simplement son nouveau code au bot.</li>'
+      +'<li>Le bot ne lit que les codes qu\'on lui envoie. Il ne voit aucune autre conversation.</li></ol>';
+    var eg=tgInfo.eglises||[];
+    if(eg.length){
+      var nl=eg.filter(function(e){return e.lie;}).length;
+      h+='<p style="margin:16px 0 0"><b>Églises liées : '+nl+' sur '+eg.length+'</b></p><ul class="tgliste">'
+        +eg.map(function(e){return '<li><span>'+esc(e.name)+'</span>'+(e.lie?'<span class="tgok">liée</span>':'<span class="tgnon">pas encore liée</span>')+'</li>';}).join('')+'</ul>';
+    }
+    var lp=(tgInfo.pays||[]);
+    if(lp.length&&(role==="pays"||lp.length>1||role==="admin")){
+      h+='<p style="margin:16px 0 0"><b>Coordinateurs</b></p><ul class="tgliste">'
+        +lp.map(function(p){return '<li><span>'+esc(p.name)+'</span>'+(p.lie?'<span class="tgok">lié</span>':'<span class="tgnon">pas encore lié</span>')+'</li>';}).join('')
+        +(role==="admin"?'<li><span>Pasteur (code admin)</span>'+(tgInfo.pasteur?'<span class="tgok">lié</span>':'<span class="tgnon">pas encore lié</span>')+'</li>':'')+'</ul>';
+    }
+    return h+'</section>';
+  }
+  function chargeTg(){
+    if(tgCharge)return; tgCharge=true;
+    api('/api/tginfo').then(function(r){tgInfo=r;},function(){tgInfo={actif:false,erreur:''};}).then(function(){
+      var x=document.getElementById('tg'); if(x)x.outerHTML=renderTg();
+    });
+  }
   function renderReglages(){
     var chs=state.churches||[];
     var anciens=chs.filter(function(c){return c.ancien;}).length, sansTel=chs.filter(function(c){return !c.tel;}).length;
-    var h='<section><h2>Les églises et leurs animatrices</h2>'
-      +'<p class="lead">Pour chaque église : son nom, écrit exactement comme dans la liste de la page Me voici, et le <strong>numéro WhatsApp de son animatrice</strong>. Ce numéro sert à une seule chose : lui envoyer son code en message privé. Seul le code admin le voit.</p>'
+    var nomP=monPays?monPays.name:'';
+    var h=(role==="admin"?renderPays():'')
+      +'<section><h2>Les églises et leurs animatrices'+(nomP?' · '+esc(nomP):'')+'</h2>'
+      +'<p class="lead">Pour chaque église : son nom, tel qu\'il apparaîtra dans la liste de la page Me voici (elle se met à jour toute seule), le <strong>prénom de son animatrice</strong> et son <strong>numéro WhatsApp</strong>. Le numéro sert à une seule chose : lui envoyer son code en message privé. Il s\'écrit comme dans le pays'+(role==="pays"&&monPays?' (indicatif +'+esc(monPays.indicatif||'')+')':'')+'. Seuls '+(role==="admin"?'toi et le coordinateur du pays le voient':'toi et le responsable du suivi le voyez')+'.</p>'
       +'<form id="reg"><div id="chrows">'+(chs.length?chs.map(chRow).join(''):chRow())+'</div>'
       +'<div class="actions" style="margin-top:6px"><button type="button" id="chadd" class="primary vert">+ Ajouter une église</button></div>'
       +'<div class="actions"><button type="submit" class="primary">Enregistrer la liste</button><span class="status" id="rstatus"></span></div></form></section>';
     h+='<section id="codes"><h2>Les codes des animatrices</h2>'
-      +'<p class="lead">Chaque église a <strong>son propre code</strong> : son animatrice ne voit que ses inscrites et ses fiches. Le code est créé au hasard par le système, deux mots et quatre chiffres (par exemple <em>piano-lotus-4827</em>). Il n\'est <strong>montré qu\'une seule fois</strong>, ici, au moment où tu le crées. Le bouton WhatsApp l\'envoie <strong>en privé</strong>, directement à l\'animatrice.</p>'
+      +'<p class="lead">Chaque église a <strong>son propre code</strong> : son animatrice ne voit que ses inscrites et ses fiches. Le code est créé au hasard par le système, deux mots et quatre chiffres (par exemple <em>piano-lotus-4827</em>). Il n\'est <strong>montré qu\'une seule fois</strong>, ici, au moment où tu le crées. Le bouton WhatsApp l\'envoie <strong>en privé</strong>, directement à l\'animatrice, avec le lien du bot Telegram.</p>'
       +'<div class="note" style="margin:0 0 16px"><b>Une animatrice a oublié ou perdu son code, ou il a circulé ?</b> Touche « Réinitialiser le code » à côté de son église : un nouveau code est créé, l\'ancien cesse aussitôt de marcher.</div>';
     if(nouveauxCodes.length){
       h+='<div class="ncodes" id="ncodes"><p class="ncodes-t">À envoyer maintenant</p><p class="ncodes-d">Ces codes ne seront plus affichés quand tu quitteras cet écran. Si l\'animatrice reçoit les inscriptions sur Telegram, elle doit aussi envoyer son nouveau code au bot.</p>'
@@ -729,9 +849,10 @@ function appFR(){
     if(anciens) h+='<div class="alert">'+anciens+' église'+(anciens>1?'s ont':' a')+' encore un ancien code. Ces anciens codes se ressemblent tous : quelqu\'un qui en connaît un peut deviner les autres. Renouvelle-les.</div>';
     if(chs.length){
       h+='<ul class="crows">'+chs.map(codeRow).join('')+'</ul>'
-        +'<div class="actions"><button type="button" class="primary" id="ctous">Réinitialiser les codes des '+chs.length+' églises</button><span class="status" id="cstatus" role="status"></span></div>';
+        +'<div class="actions"><button type="button" class="primary" id="ctous">'+(chs.length===1?'Réinitialiser le code de cette église':'Réinitialiser les codes des '+chs.length+' églises')+'</button><span class="status" id="cstatus" role="status"></span></div>';
     } else h+='<p class="empty">Aucune église pour l\'instant. Ajoute-les plus haut.</p>';
-    h+='</section>';
+    h+='</section>'+renderTg();
+    if(role!=="admin")return h;
     return h
       +'<section><h2>Ton code d\'admin</h2>'
       +'<p class="lead">Le code qui ouvre cette vue, celle qui voit toutes les églises. Le changer ici le change <strong>tout de suite</strong>, sans rien redéployer — et l\'ancien cesse aussitôt de fonctionner, pour toi comme pour quiconque l\'aurait noté quelque part.</p>'
@@ -1067,9 +1188,9 @@ function appFR(){
       +'<p class="lead">On répond aux questions, le résultat s\'affiche, on peut l\'imprimer pour le garder. Rien n\'est enregistré : c\'est entre chacune et Dieu. Tu peux aussi les envoyer aux sœurs.</p>'
       +liste(d.metres,metreCard)+'</section>';
 
-    if(role==="admin"){
+    if(gere()){
       h+='<section><h2>Pour le pasteur <span class="count">'+d.adm.length+' documents</span></h2>'
-        +'<p class="lead">Réservé au code admin. Ces documents n\'apparaissent pas chez les responsables d\'église.</p>'
+        +'<p class="lead">Réservé au code admin et aux codes des coordinateurs de pays. Ces documents n\'apparaissent pas chez les animatrices.</p>'
         +liste(d.adm)+'</section>';
     }
 
@@ -1244,15 +1365,15 @@ function appFR(){
     var root=document.getElementById('root');
     var body=tab==="dash"?renderDash():(tab==="form"?renderForm():(tab==="inscr"?renderInscr():(tab==="res"?renderRessources():renderReglages())));
     // Quatre onglets, un nom simple chacun, tous visibles sur un téléphone.
-    var T=role==="admin"
+    var T=gere()
       ?[['dash','Les églises'],['form','Une fiche'],['inscr','Les inscrites'],['res','Les outils'],['reg','Réglages']]
       :[['dash','Mon église'],['form','Ma fiche'],['inscr','Mes inscrites'],['res','Mes outils']];
     var tabs=T.map(function(t){
       return '<button class="tab" type="button" role="tab" data-t="'+t[0]+'" aria-selected="'+(tab===t[0])+'">'
         +'<span class="l">'+t[1]+'</span></button>';
     }).join('');
-    var sub=role==="church"?('Église : '+esc(myEglise)):'Toutes les églises';
-    var titre=role==="admin"?'Le suivi des églises':'Le suivi de ton église';
+    var sub=role==="church"?('Église : '+esc(myEglise)):(role==="pays"&&monPays?('Pays : '+esc(monPays.name)):'Toutes les églises');
+    var titre=gere()?'Le suivi des églises':'Le suivi de ton église';
     var accueil=(tab==="dash"); // la grande photo seulement sur le premier écran
 
     root.innerHTML=
@@ -1261,7 +1382,7 @@ function appFR(){
       +'<span class="top-d">'+window.langueBtn()+'<button type="button" class="quit" id="quit">Quitter</button></span>'
       +'</div></div>'
       +'<div class="hero'+(accueil?'':' court')+'"><div class="wrap gutter hero-in"><div>'
-      +'<span class="filet"></span><p class="kicker">'+esc(role==="admin"?'Vue d’ensemble · toutes les églises':'Espace de la responsable')+'</p>'
+      +'<span class="filet"></span><p class="kicker">'+esc(role==="admin"?'Vue d’ensemble · toutes les églises':(role==="pays"?'Coordination · '+(monPays?monPays.name:''):'Espace de la responsable'))+'</p>'
       +'<h1 class="titre" id="gohome" title="Revenir au premier écran">'+titre+'</h1>'
       +'<p class="sous">'+sub+'</p></div>'
       +(accueil?'<figure class="port"><img src="portrait.webp" width="620" height="1010" alt="" decoding="async">'
@@ -1273,6 +1394,7 @@ function appFR(){
       +'</main>'
       +'<img class="fleurs" src="fleurs.webp" width="1600" height="211" alt="" decoding="async">';
     wire();
+    if(tab==="reg")chargeTg();
     if(tab==="res"){ wireConducteur(); if(C.marche){ startTick(); garderAllume(); } }
   }
 
@@ -1291,13 +1413,13 @@ function appFR(){
     var q=document.getElementById('quit');
     if(q)q.addEventListener('click',function(){
       try{sessionStorage.removeItem(CODEK);}catch(e){}
-      role="";myEglise="";state={eglises:[],entries:[],churches:[]};inscriptions=[];
+      role="";myEglise="";monPays=null;tgInfo=null;tgCharge=false;nouveauPaysCode=null;state={eglises:[],entries:[],churches:[]};inscriptions=[];
       gate('');
     });
     document.querySelectorAll('.tab').forEach(function(b){b.addEventListener('click',function(){
       var t=b.getAttribute('data-t');
-      if(tab==="reg"&&t!=="reg"&&(nouveauxCodes.length||secoursMontre)&&!confirm('Les codes affichés ne le seront plus. Tu les as bien notés ou envoyés ?'))return;
-      if(t!=="reg"){nouveauxCodes=[];secoursMontre='';}
+      if(tab==="reg"&&t!=="reg"&&(nouveauxCodes.length||secoursMontre||nouveauPaysCode)&&!confirm('Les codes affichés ne le seront plus. Tu les as bien notés ou envoyés ?'))return;
+      if(t!=="reg"){nouveauxCodes=[];secoursMontre='';nouveauPaysCode=null;}
       tab=t;render();window.scrollTo(0,0);});});
 
     document.querySelectorAll('.cx[data-c]').forEach(function(b){b.addEventListener('click',function(){
@@ -1352,7 +1474,7 @@ function appFR(){
           var box=document.getElementById('fichebox');
           box.innerHTML='<div class="merci" role="status" tabindex="-1"><p class="merci-t">C’est envoyé, merci.</p>'
             +'<p class="merci-d">Ta fiche de '+esc(moisLabel(e.mois))+' pour '+esc(e.eglise)+' est bien arrivée. Tu n’as rien d’autre à faire.</p>'
-            +'<div class="actions"><button type="button" class="primary" id="mvoir">Voir '+(role==="admin"?'les églises':'mon église')+'</button>'
+            +'<div class="actions"><button type="button" class="primary" id="mvoir">Voir '+(gere()?'les églises':'mon église')+'</button>'
             +'<button type="button" class="pdfbtn" id="mautre">Remplir une autre fiche</button></div></div>';
           window.scrollTo(0,0);var m=box.querySelector('.merci');if(m)m.focus({preventScroll:true});
           document.getElementById('mvoir').onclick=function(){tab="dash";render();window.scrollTo(0,0);};
@@ -1369,13 +1491,15 @@ function appFR(){
     var r=document.getElementById('reg');
     if(r)r.addEventListener('submit',async function(ev){ev.preventDefault();var st=document.getElementById('rstatus');
       var arr=[].map.call(document.querySelectorAll('#chrows .chrow'),function(row){
-        var tl=row.querySelector('.ch_tel');
-        return {id:row.getAttribute('data-id')||'',name:(row.querySelector('.ch_name').value||'').trim(),tel:tl?(tl.value||'').trim():''};}).filter(function(c){return c.name;});
+        var tl=row.querySelector('.ch_tel'),rp=row.querySelector('.ch_resp'),py=row.querySelector('.ch_pays');
+        var old=(state.churches||[]).filter(function(c){return c.id===row.getAttribute('data-id');})[0];
+        return {id:row.getAttribute('data-id')||'',name:(row.querySelector('.ch_name').value||'').trim(),tel:tl?(tl.value||'').trim():'',resp:rp?(rp.value||'').trim():'',
+          pays:py?py.value:(old&&old.pays)||(monPays&&monPays.id)||'re'};}).filter(function(c){return c.name;});
       st.className="status";st.textContent="Enregistrement…";
       try{var res=await api('/api/roster',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({churches:arr})});
-        state.churches=res.churches||[];state.eglises=res.eglises||[];
+        state.churches=res.churches||[];state.eglises=res.eglises||[];await rafraichir();tgInfo=null;tgCharge=false;
         render();var st2=document.getElementById('rstatus');if(st2){st2.className="status ok";st2.textContent="Liste enregistrée. Une église ajoutée doit encore recevoir son code (plus bas).";}}
-      catch(err){st.className="status err";st.textContent=err.status===400?"Deux églises portent le même nom.":(err.code==='unauthorized'?"Réservé à l'admin.":"Échec, réessaie.");}
+      catch(err){var e=(err.body||{}).error;st.className="status err";st.textContent=err.status===400?(e==='nom_reserve'?"« Autre » est réservé : choisis un autre nom.":(e==='pays_inconnu'?"Pays inconnu : enregistre d’abord la liste des pays.":"Deux églises portent le même nom (peut-être dans un autre pays).")):(err.code==='unauthorized'?"Réservé à l'admin.":"Échec, réessaie.");}
     });
 
     // Les codes des animatrices : créer un code pour une église, ou pour toutes
@@ -1399,6 +1523,34 @@ function appFR(){
       creeCodes({tous:true},'Réinitialiser les codes des '+n+' églises ?\n\nTous les anciens codes cesseront de marcher tout de suite. Tu devras envoyer son nouveau code à chaque animatrice.'
         +(st?'\n\nAttention : '+st+' église'+(st>1?'s n\'ont':' n\'a')+' pas de numéro WhatsApp. Pour '+(st>1?'elles':'elle')+', tu devras copier le code et l\'envoyer toi-même, en privé.':''));
     });
+    // Les pays (admin général)
+    // Choisir un pays dans la liste remplit son indicatif.
+    function wirePyIso(){document.querySelectorAll('.py_iso').forEach(function(s){s.onchange=function(){var x=paysParIso(s.value),row=s.closest('.pyrow'),ind=row&&row.querySelector('.py_ind');if(x&&ind)ind.value=x[3];};});}
+    function wirePyDel(){document.querySelectorAll('.pydel').forEach(function(b){b.onclick=function(){var row=b.closest('.pyrow');if(row)row.remove();};});}
+    var pa=document.getElementById('pyadd');
+    if(pa)pa.addEventListener('click',function(){document.getElementById('pyrows').insertAdjacentHTML('beforeend',paysRow());wirePyDel();
+      var ins=document.querySelectorAll('#pyrows .py_iso');if(ins.length)ins[ins.length-1].focus();wirePyIso();});
+    wirePyDel();wirePyIso();
+    var pf=document.getElementById('pyform');
+    if(pf)pf.addEventListener('submit',async function(ev){ev.preventDefault();var st=document.getElementById('pystatus');
+      var arr=[].map.call(document.querySelectorAll('#pyrows .pyrow'),function(row){
+        function v(c){var e=row.querySelector(c);return e?(e.value||'').trim():'';}
+        var iso=v('.py_iso'),x=paysParIso(iso);
+        return {id:row.getAttribute('data-id')||'',iso:x?x[0]:'',name:x?x[1]:(iso==='~'?row.getAttribute('data-name')||'':''),en:x?x[2]:(iso==='~'?row.getAttribute('data-en')||'':''),indicatif:v('.py_ind'),resp:v('.py_resp'),tel:v('.py_tel')};}).filter(function(p){return p.name;});
+      st.className="status";st.textContent="Enregistrement…";
+      try{var res=await api('/api/pays',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pays:arr})});
+        state.pays=res.pays||[];await rafraichir();tgInfo=null;tgCharge=false;render();
+        var s2=document.getElementById('pystatus');if(s2){s2.className="status ok";s2.textContent="Pays enregistrés.";}}
+      catch(err){var b=err.body||{};st.className="status err";st.textContent=b.error==='indicatif_manquant'?("Indique l’indicatif de "+(b.pays||'ce pays')+" (ex. : 230 pour Maurice)."):b.error==='pays_non_vide'?((b.pays||'Ce pays')+" a encore des églises : déplace-les ou retire-les d’abord."):b.error==='nom_en_double'?"Deux pays portent le même nom.":b.error==='aucun_pays'?"Il faut au moins un pays.":"Échec, réessaie.";}
+    });
+    document.querySelectorAll('.pynew').forEach(function(b){b.addEventListener('click',async function(){
+      var nom=b.getAttribute('data-name');
+      if(!confirm(b.getAttribute('data-a')?('Réinitialiser le code du coordinateur de '+nom+' ?\n\nL\'ancien ne marchera plus, et son lien Telegram sera coupé.'):('Créer le code du coordinateur de '+nom+' ?')))return;
+      try{var res=await api('/api/payscode',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:b.getAttribute('data-id')})});
+        state.pays=res.tous||state.pays;nouveauPaysCode={id:res.pays.id,name:res.pays.name,code:res.code};render();
+        var n=document.getElementById('npays');if(n)n.scrollIntoView({block:'start',behavior:'smooth'});}
+      catch(e){b.textContent='Pas réussi, réessaie';}
+    });});
     var sn=document.getElementById('secnew');
     if(sn)sn.addEventListener('click',async function(){
       if(state.secours&&!confirm('Remplacer ton code de secours ?\n\nL\'ancien ne marchera plus.'))return;
@@ -1506,12 +1658,16 @@ function appFR(){
     });
   }
 
+  // Relit l'état (pays, indicatifs) sans toucher à l'onglet en cours.
+  async function rafraichir(){
+    try{var r=await api('/api/state');state.pays=r.pays||state.pays;state.indicatifs=r.indicatifs||state.indicatifs;state.churches=r.churches||state.churches;state.eglises=r.eglises||state.eglises;}catch(e){}
+  }
   async function load(){
     if(!getCode()){gate('');return;}
     try{
       var res=await api('/api/state');
-      role=res.role||"";myEglise=res.eglise||"";
-      state={eglises:res.eglises||[],entries:res.entries||[],churches:res.churches||[],secours:res.secours||''};
+      role=res.role||"";myEglise=res.eglise||"";monPays=res.monPays||null;
+      state={eglises:res.eglises||[],entries:res.entries||[],churches:res.churches||[],secours:res.secours||'',pays:res.pays||[],indicatifs:res.indicatifs||{}};
       try{var ins=await api('/api/inscriptions');inscriptions=(ins&&ins.inscriptions)||[];}catch(e){inscriptions=[];}
       tab="dash";render();
     }
@@ -1549,7 +1705,10 @@ function appEN(){
   var CODEK="capteur_code";
   var state={eglises:[],entries:[],churches:[]};
   var inscriptions=[];
-  var role="", myEglise="";
+  var role="", myEglise="", monPays=null;
+  // “manage”: the general admin or a country coordinator (who only sees their country).
+  function gere(){return role==="admin"||role==="pays";}
+  var tgInfo=null, tgCharge=false; // the state of the Telegram bot, read on demand
   var tab="dash";
 
   function getCode(){try{return sessionStorage.getItem(CODEK)||"";}catch(e){return "";}}
@@ -1579,7 +1738,7 @@ function appEN(){
     var r=await fetch(path,opts);
     if(r.status===401){var e=new Error("unauthorized");e.code="unauthorized";throw e;}
     if(r.status===429){var e3=new Error("trop");e3.code="trop";throw e3;}
-    if(!r.ok){var e2=new Error("http");e2.code="http";e2.status=r.status;throw e2;}
+    if(!r.ok){var e2=new Error("http");e2.code="http";e2.status=r.status;try{e2.body=await r.json();}catch(x){e2.body={};}throw e2;}
     return r.json();
   }
 
@@ -1630,14 +1789,14 @@ function appEN(){
     var s=summary();
     var h='<section><h2>'+esc(moisLabel(s.cur)||'This month')+'</h2>'
       +'<p class="lead">What this month’s reports say, and nothing more.</p><div class="cards">';
-    if(role==="admin"){
+    if(gere()){
       h+='<div class="kpi c1"><div class="k">Churches that sent their report</div><div class="v">'+s.nbChurches+(s.rosterN?' <span class="det" style="font-size:21px">/ '+s.rosterN+'</span>':'')+'</div><div class="n">'+pl(s.curCount,'report','reports')+' received</div></div>';
     } else {
       h+='<div class="kpi c1"><div class="k">Monthly report sent?</div><div class="v">'+(s.curCount?'Yes':'Not yet')+'</div><div class="n">'+(s.curCount?(pl(s.curCount,'report','reports')+' this month'):'Tap “My report” to fill it in')+'</div></div>';
     }
     h+='<div class="kpi c2"><div class="k">Sisters present</div><div class="v">'+s.pres+'</div><div class="n">in total this month</div></div>';
     h+='<div class="kpi c3"><div class="k">Newcomers</div><div class="v">'+s.nouv+'</div><div class="n">arrived this month</div></div>';
-    if(role==="admin"){
+    if(gere()){
       var reg=s.regChurches||[];var repN=s.nbChurches;
       var col=reg.length===0?'var(--vert)':(reg.length>=3?'var(--crit)':'var(--or)');
       var regV=repN?(reg.length+' <span class="det" style="font-size:21px">/ '+repN+'</span>'):'—';
@@ -1648,7 +1807,7 @@ function appEN(){
       var mbTxt=mb==null?'—':('<span class="pill '+pillClass(Math.round(mb))+'">'+mb.toFixed(0)+'</span>');
       h+='<div class="kpi c4"><div class="k">Join with other churches?</div><div class="v">'+mbTxt+'</div><div class="n"><span class="det">1 = no, 5 = urgent</span></div></div></div>';
     }
-    if(role==="admin"&&s.rosterN){
+    if(gere()&&s.rosterN){
       if(s.manquantes.length)h+='<div class="alert">No monthly report yet from: <strong>'+s.manquantes.map(esc).join(', ')+'</strong>.</div>';
       else h+='<div class="alert ok">All '+s.rosterN+' churches have sent their report this month.</div>';
     }
@@ -1657,8 +1816,8 @@ function appEN(){
     var gh=groupHealth();
     if(gh) h+='<section>'+gh+'</section>';
 
-    h+='<section><h2>'+(role==="admin"?'All monthly reports':'My monthly reports')+' <span class="count">'+pl(state.entries.length,'report','reports')+'</span></h2>';
-    if(!state.entries.length)return h+'<p class="empty">No reports yet. Tap “'+(role==="admin"?'A report':'My report')+'” to fill one in.</p></section>';
+    h+='<section><h2>'+(gere()?'All monthly reports':'My monthly reports')+' <span class="count">'+pl(state.entries.length,'report','reports')+'</span></h2>';
+    if(!state.entries.length)return h+'<p class="empty">No reports yet. Tap “'+(gere()?'A report':'My report')+'” to fill one in.</p></section>';
     var rows=state.entries.slice().sort(function(a,b){return (+b.ts||0)-(+a.ts||0);});
     h+='<div class="tablewrap"><table><thead><tr><th>Month</th><th>Church</th><th>Circle</th><th>Pres.</th><th>New</th><th>Join</th><th>In short</th></tr></thead><tbody>';
     rows.forEach(function(e){var brief=[];if(e.coince)brief.push('Difficult: '+e.coince);if(e.aTenu)brief.push('Went well: '+e.aTenu);
@@ -1698,17 +1857,22 @@ function appEN(){
     +'</div><p class="status err" id="fstatus" role="alert"></p><div class="actions"><button type="submit" class="primary">Send my monthly report</button></div></form></section>';
   }
 
-  // A Réunion number written “0692 12 34 56” becomes 262692123456 for WhatsApp.
+  // A number written the local way becomes an international number for WhatsApp:
+  // “0692 12 34 56” in Réunion (262) → 262692123456; “5 712 3456” in Mauritius (230) → 23057123456.
+  // A number starting with + or 00 is already international: it is kept as it is.
   function telNum(t){var d=String(t||'').replace(/[^0-9+]/g,'');if(!d)return '';return d;}
-  function waNum(t){var d=String(t||'').replace(/[^0-9]/g,'');if(!d)return '';
-    if(/^00/.test(d))d=d.slice(2); else if(/^0\d{9}$/.test(d))d='262'+d.slice(1);
-    return d.length>=9?d:'';}
+  function indDe(eglise){var m=state.indicatifs||{};return m[eglise]||'262';}
+  function indPays(id){var p=(state.pays||[]).filter(function(x){return x.id===(id||'re');})[0];return (p&&p.indicatif)||'262';}
+  function nomPays(id){var p=(state.pays||[]).filter(function(x){return x.id===(id||'re');})[0];return p?(p.en||p.name):'';}
+  function waNum(t,ind){var raw=String(t||'').trim();var d=raw.replace(/[^0-9]/g,'');if(!d)return '';ind=String(ind||'262');
+    if(raw.charAt(0)==='+'){}else if(/^00/.test(d))d=d.slice(2);else if(d.indexOf(ind)===0&&d.length>=ind.length+7){}else d=ind+d.replace(/^0/,'');
+    return d.length>=8?d:'';}
   function jour(ts){var d=new Date(+ts||0);if(!(+ts))return '';return d.getDate()+' '+MOIS[d.getMonth()]+' '+d.getFullYear();}
   function femme(r){
-    var tel=telNum(r.telephone),wa=waNum(r.telephone);
+    var tel=telNum(r.telephone),wa=waNum(r.telephone,indDe(r.eglise));
     var nom=((r.prenom||'')+' '+(r.nom||'')).trim()||'No name';
     var h='<li class="femme"><div class="fnom">'+esc(nom)+'</div>'
-      +'<div class="fmeta">Signed up on '+esc(jour(r.ts))+(role==="admin"&&r.eglise?' · '+esc(r.eglise):'')+'</div>'
+      +'<div class="fmeta">Signed up on '+esc(jour(r.ts))+(gere()&&r.eglise?' · '+esc(r.eglise):'')+'</div>'
       +(r.telephone?'<div class="ftel">'+esc(r.telephone)+'</div>':'<div class="ftel det">no phone number given</div>')
       +(r.remarques?'<p class="fmot">“'+esc(r.remarques)+'”</p>':'')
       +'<div class="fbtns">'
@@ -1725,7 +1889,7 @@ function appEN(){
     var sub=role==="church"?('The women who left their name for the follow-up. Call each one to give her the date of the next circle and her partner.'):'The women who left their name on the Me voici page, from every church.';
     var h='<section><h2>'+(role==="church"?'My sign-ups':'Sign-ups')+' <span class="count">'+list.length+'</span></h2><p class="lead">'+sub+'</p>';
     if(!list.length)return h+'<p class="empty">Nobody has signed up yet. Names arrive here by themselves when a woman fills in the form on the Me voici page.</p></section>';
-    if(role==="admin"){
+    if(gere()){
       var by={};list.forEach(function(r){var k=(r.eglise||'(no church)');(by[k]=by[k]||[]).push(r);});
       var churches=Object.keys(by).sort();
       h+='<div class="cards">';
@@ -1745,16 +1909,20 @@ function appEN(){
     c=c||{};
     return '<div class="chrow" data-id="'+esc(c.id||'')+'">'
       +'<input class="ch_name" placeholder="Church name" aria-label="Church name" value="'+esc(c.name||'')+'">'
+      +'<input class="ch_resp" placeholder="Leader’s first name" aria-label="Leader’s first and last name" value="'+esc(c.resp||'')+'">'
       +'<input class="ch_tel" type="tel" inputmode="tel" placeholder="Leader’s WhatsApp" aria-label="Leader’s WhatsApp number" value="'+esc(c.tel||'')+'">'
+      +(role==="admin"&&(state.pays||[]).length>1?'<select class="ch_pays" aria-label="Country">'+paysOpts(c.pays)+'</select>':'')
       +'<button type="button" class="insdel chdel" title="Remove" aria-label="Remove this church">×</button></div>';
   }
+  function paysOpts(sel){return (state.pays||[]).map(function(p){return '<option value="'+esc(p.id)+'"'+(p.id===(sel||'re')?' selected':'')+'>'+esc(enP(p))+'</option>';}).join('');}
   function jourFr(iso){if(!iso)return '';var p=String(iso).split('-');return (+p[2])+' '+(MOIS[(+p[1])-1]||'')+' '+p[0];}
   // A church's line in “Leaders’ codes”: never the code itself.
   function codeRow(c){
     var etat=!c.aCode?'<span class="cs cs-aucun">No code yet</span>'
       :(c.ancien?'<span class="cs cs-ancien">Old code, easy to guess: renew it</span>'
       :'<span class="cs cs-ok">Code created on '+esc(jourFr(c.depuis))+'</span>');
-    var qui=c.tel?'<span class="ctel">Leader: '+esc(c.tel)+'</span>':'<span class="ctel ctel-non">No WhatsApp number</span>';
+    var qui=c.tel?'<span class="ctel">Leader: '+(c.resp?esc(c.resp)+' · ':'')+esc(c.tel)+'</span>':'<span class="ctel ctel-non">'+(c.resp?esc(c.resp)+' · ':'')+'No WhatsApp number</span>';
+    if(role==="admin"&&(state.pays||[]).length>1)qui+='<span class="ctel">Country: '+esc(nomPays(c.pays))+'</span>';
     return '<li class="crow"><div><div class="cnom">'+esc(c.name)+'</div>'+etat+qui+'</div>'
       +'<button type="button" class="pdfbtn cnew" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'" data-a="'+(c.aCode?'1':'')+'">'+(c.aCode?'Reset the code':'Create its code')+'</button></li>';
   }
@@ -1763,9 +1931,11 @@ function appEN(){
   // The code is sent as a PRIVATE message, straight to the leader: the button opens her chat,
   // not the list of chats (where a group could be picked by mistake).
   function codeCarte(x){
-    var c=(state.churches||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(c.tel);
-    var msg='Hello, here is the code of '+x.name+' church for the Hinneni follow-up: '+x.code
+    var c=(state.churches||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(c.tel,indPays(c.pays));
+    var bot=tgInfo&&tgInfo.bot;
+    var msg='Hello'+(c.resp?' '+c.resp:'')+', here is the code of '+x.name+' church for the Hinneni follow-up: '+x.code
       +'\n\nOpen https://hinneni-suivi.pages.dev and enter this code.'
+      +(bot?'\n\nTo receive on Telegram every woman who signs up for your church: open https://t.me/'+bot+' , tap “Start”, then send it this same code.':'')
       +'\n\nThis code is yours alone: don’t forward it to anyone and don’t post it in any group. Once you have written it down, you can delete this message.';
     return '<div class="ncode"><p class="ncode-k">New code · '+esc(x.name)+'</p><p class="ncode-v">'+esc(x.code)+'</p>'
       +(wa
@@ -1791,16 +1961,113 @@ function appEN(){
     h+='<div class="actions"><button type="button" class="primary" id="secnew">'+(state.secours?'Replace my recovery code':'Create my recovery code')+'</button><span class="status" id="secstatus"></span></div></section>';
     return h;
   }
+  // ---------- Countries and their coordinators (general admin) ----------
+  var nouveauPaysCode=null; // {id, name, code} shown only once
+  // World list of countries: [ISO code, French name, English name, dialling code] (ISO 3166 codes, ITU dialling codes).
+  var LISTE_PAYS=[["AF", "Afghanistan", "Afghanistan", "93"], ["AX", "Åland", "Åland Islands", "358"], ["AL", "Albanie", "Albania", "355"], ["DZ", "Algérie", "Algeria", "213"], ["AS", "Samoa américaines", "American Samoa", "1"], ["AD", "Andorre", "Andorra", "376"], ["AO", "Angola", "Angola", "244"], ["AI", "Anguilla", "Anguilla", "1"], ["AG", "Antigua-et-Barbuda", "Antigua and Barbuda", "1"], ["AR", "Argentine", "Argentina", "54"], ["AM", "Arménie", "Armenia", "374"], ["AW", "Aruba", "Aruba", "297"], ["AU", "Australie", "Australia", "61"], ["AT", "Autriche", "Austria", "43"], ["AZ", "Azerbaïdjan", "Azerbaijan", "994"], ["BS", "Bahamas", "Bahamas", "1"], ["BH", "Bahreïn", "Bahrain", "973"], ["BD", "Bangladesh", "Bangladesh", "880"], ["BB", "Barbade", "Barbados", "1"], ["BY", "Biélorussie", "Belarus", "375"], ["BE", "Belgique", "Belgium", "32"], ["BZ", "Belize", "Belize", "501"], ["BJ", "Bénin", "Benin", "229"], ["BM", "Bermudes", "Bermuda", "1"], ["BT", "Bhoutan", "Bhutan", "975"], ["BO", "Bolivie", "Bolivia", "591"], ["BQ", "Bonaire, Saint-Eustache et Saba", "Bonaire, Sint Eustatius and Saba", "599"], ["BA", "Bosnie-Herzégovine", "Bosnia and Herzegovina", "387"], ["BW", "Botswana", "Botswana", "267"], ["BR", "Brésil", "Brazil", "55"], ["IO", "Océan Indien Britannique", "British Indian Ocean Territory", "246"], ["VG", "Îles Vierges britanniques", "British Virgin Islands", "1"], ["BN", "Brunei Darussalam", "Brunei Darussalam", "673"], ["BG", "Bulgarie", "Bulgaria", "359"], ["BF", "Burkina Faso", "Burkina Faso", "226"], ["BI", "Burundi", "Burundi", "257"], ["KH", "Cambodge", "Cambodia", "855"], ["CM", "Cameroun", "Cameroon", "237"], ["CA", "Canada", "Canada", "1"], ["CV", "Cap-Vert", "Cape Verde", "238"], ["KY", "Îles Caïmans", "Cayman Islands", "1"], ["CF", "République centrafricaine", "Central African Republic", "236"], ["TD", "Tchad", "Chad", "235"], ["CL", "Chili", "Chile", "56"], ["CN", "Chine", "China", "86"], ["CX", "Île Christmas", "Christmas Island", "61"], ["CC", "Îles Cocos", "Cocos Islands", "61"], ["CO", "Colombie", "Colombia", "57"], ["KM", "Comores", "Comoros", "269"], ["CK", "Îles Cook", "Cook Islands", "682"], ["CR", "Costa Rica", "Costa Rica", "506"], ["CI", "Côte d'Ivoire", "Cote d'Ivoire", "225"], ["HR", "Croatie", "Croatia", "385"], ["CU", "Cuba", "Cuba", "53"], ["CW", "Curaçao", "Curaçao", "599"], ["CY", "Chypre", "Cyprus", "357"], ["CZ", "Tchéquie", "Czechia", "420"], ["CD", "République démocratique du Congo", "Democratic Republic of the Congo", "243"], ["DK", "Danemark", "Denmark", "45"], ["DJ", "Djibouti", "Djibouti", "253"], ["DM", "Dominique", "Dominica", "1"], ["DO", "République dominicaine", "Dominican Republic", "1"], ["EC", "Équateur", "Ecuador", "593"], ["EG", "Égypte", "Egypt", "20"], ["SV", "El Salvador", "El Salvador", "503"], ["GQ", "Guinée équatoriale", "Equatorial Guinea", "240"], ["ER", "Érythrée", "Eritrea", "291"], ["EE", "Estonie", "Estonia", "372"], ["SZ", "Eswatini", "Eswatini", "268"], ["ET", "Éthiopie", "Ethiopia", "251"], ["FK", "Îles Malouines", "Falkland Islands", "500"], ["FO", "Îles Féroé", "Faroe Islands", "298"], ["FJ", "Fidji", "Fiji", "679"], ["FI", "Finlande", "Finland", "358"], ["FR", "France", "France", "33"], ["GF", "Guyane française", "French Guiana", "594"], ["PF", "Polynésie française", "French Polynesia", "689"], ["GA", "Gabon", "Gabon", "241"], ["GE", "Géorgie", "Georgia", "995"], ["DE", "Allemagne", "Germany", "49"], ["GH", "Ghana", "Ghana", "233"], ["GI", "Gibraltar", "Gibraltar", "350"], ["GR", "Grèce", "Greece", "30"], ["GL", "Groenland", "Greenland", "299"], ["GD", "Grenade", "Grenada", "1"], ["GP", "Guadeloupe", "Guadeloupe", "590"], ["GU", "Guam", "Guam", "1"], ["GT", "Guatemala", "Guatemala", "502"], ["GG", "Guernesey", "Guernsey", "44"], ["GN", "Guinée", "Guinea", "224"], ["GW", "Guinée-Bissau", "Guinea-Bissau", "245"], ["GY", "Guyana", "Guyana", "592"], ["HT", "Haïti", "Haiti", "509"], ["HN", "Honduras", "Honduras", "504"], ["HK", "Hong Kong", "Hong Kong", "852"], ["HU", "Hongrie", "Hungary", "36"], ["IS", "Islande", "Iceland", "354"], ["IN", "Inde", "India", "91"], ["ID", "Indonésie", "Indonesia", "62"], ["IR", "Iran", "Iran", "98"], ["IQ", "Irak", "Iraq", "964"], ["IE", "Irlande", "Ireland", "353"], ["IM", "Île de Man", "Isle of Man", "44"], ["IL", "Israël", "Israel", "972"], ["IT", "Italie", "Italy", "39"], ["JM", "Jamaïque", "Jamaica", "1"], ["JP", "Japon", "Japan", "81"], ["JE", "Jersey", "Jersey", "44"], ["JO", "Jordanie", "Jordan", "962"], ["KZ", "Kazakhstan", "Kazakhstan", "7"], ["KE", "Kenya", "Kenya", "254"], ["KI", "Kiribati", "Kiribati", "686"], ["XK", "Kosovo", "Kosovo", "383"], ["KW", "Koweït", "Kuwait", "965"], ["KG", "Kirghizistan", "Kyrgyzstan", "996"], ["LA", "Laos", "Laos", "856"], ["LV", "Lettonie", "Latvia", "371"], ["LB", "Liban", "Lebanon", "961"], ["LS", "Lesotho", "Lesotho", "266"], ["LR", "Libéria", "Liberia", "231"], ["LY", "Libye", "Libya", "218"], ["LI", "Liechtenstein", "Liechtenstein", "423"], ["LT", "Lituanie", "Lithuania", "370"], ["LU", "Luxembourg", "Luxembourg", "352"], ["MO", "Macao", "Macao", "853"], ["MG", "Madagascar", "Madagascar", "261"], ["MW", "Malawi", "Malawi", "265"], ["MY", "Malaisie", "Malaysia", "60"], ["MV", "Maldives", "Maldives", "960"], ["ML", "Mali", "Mali", "223"], ["MT", "Malte", "Malta", "356"], ["MH", "Îles Marshall", "Marshall Islands", "692"], ["MQ", "Martinique", "Martinique", "596"], ["MR", "Mauritanie", "Mauritania", "222"], ["MU", "Maurice", "Mauritius", "230"], ["YT", "Mayotte", "Mayotte", "262"], ["MX", "Mexique", "Mexico", "52"], ["FM", "Micronésie", "Micronesia", "691"], ["MD", "Moldavie", "Moldova", "373"], ["MC", "Monaco", "Monaco", "377"], ["MN", "Mongolie", "Mongolia", "976"], ["ME", "Monténégro", "Montenegro", "382"], ["MS", "Montserrat", "Montserrat", "1"], ["MA", "Maroc", "Morocco", "212"], ["MZ", "Mozambique", "Mozambique", "258"], ["MM", "Myanmar", "Myanmar", "95"], ["NA", "Namibie", "Namibia", "264"], ["NR", "Nauru", "Nauru", "674"], ["NP", "Népal", "Nepal", "977"], ["NL", "Pays-Bas", "Netherlands", "31"], ["NC", "Nouvelle-Calédonie", "New Caledonia", "687"], ["NZ", "Nouvelle-Zélande", "New Zealand", "64"], ["NI", "Nicaragua", "Nicaragua", "505"], ["NE", "Niger", "Niger", "227"], ["NG", "Nigéria", "Nigeria", "234"], ["NU", "Niué", "Niue", "683"], ["NF", "Île Norfolk", "Norfolk Island", "672"], ["KP", "Corée du Nord", "North Korea", "850"], ["MK", "Macédoine du Nord", "North Macedonia", "389"], ["MP", "Îles Mariannes du Nord", "Northern Mariana Islands", "1"], ["NO", "Norvège", "Norway", "47"], ["OM", "Oman", "Oman", "968"], ["PK", "Pakistan", "Pakistan", "92"], ["PW", "Palaos", "Palau", "680"], ["PS", "Palestine", "Palestine", "970"], ["PA", "Panama", "Panama", "507"], ["PG", "Papouasie-Nouvelle-Guinée", "Papua New Guinea", "675"], ["PY", "Paraguay", "Paraguay", "595"], ["PE", "Pérou", "Peru", "51"], ["PH", "Philippines", "Philippines", "63"], ["PL", "Pologne", "Poland", "48"], ["PT", "Portugal", "Portugal", "351"], ["PR", "Porto Rico", "Puerto Rico", "1"], ["QA", "Qatar", "Qatar", "974"], ["CG", "République du Congo", "Republic of the Congo", "242"], ["RE", "La Réunion", "Réunion", "262"], ["RO", "Roumanie", "Romania", "40"], ["RU", "Russie", "Russia", "7"], ["RW", "Rwanda", "Rwanda", "250"], ["BL", "Saint-Barthélemy", "Saint Barthélemy", "590"], ["SH", "Sainte-Hélène", "Saint Helena", "290"], ["KN", "Saint-Christophe-et-Niévès", "Saint Kitts and Nevis", "1"], ["LC", "Sainte-Lucie", "Saint Lucia", "1"], ["MF", "Saint-Martin (partie française)", "Saint Martin (French part)", "590"], ["PM", "Saint-Pierre-et-Miquelon", "Saint Pierre and Miquelon", "508"], ["VC", "Saint-Vincent-et-les-Grenadines", "Saint Vincent and the Grenadines", "1"], ["WS", "Samoa", "Samoa", "685"], ["SM", "Saint-Marin", "San Marino", "378"], ["ST", "São Tomé-et-Principe", "Sao Tome and Principe", "239"], ["SA", "Arabie Saoudite", "Saudi Arabia", "966"], ["SN", "Sénégal", "Senegal", "221"], ["RS", "Serbie", "Serbia", "381"], ["SC", "Seychelles", "Seychelles", "248"], ["SL", "Sierra Leone", "Sierra Leone", "232"], ["SG", "Singapour", "Singapore", "65"], ["SX", "Saint-Martin (partie néerlandaise)", "Sint Maarten (Dutch part)", "1"], ["SK", "Slovaquie", "Slovakia", "421"], ["SI", "Slovénie", "Slovenia", "386"], ["SB", "Îles Salomon", "Solomon Islands", "677"], ["SO", "Somalie", "Somalia", "252"], ["ZA", "Afrique du Sud", "South Africa", "27"], ["KR", "Corée du Sud", "South Korea", "82"], ["SS", "Soudan du Sud", "South Sudan", "211"], ["ES", "Espagne", "Spain", "34"], ["LK", "Sri Lanka", "Sri Lanka", "94"], ["SD", "Soudan", "Sudan", "249"], ["SR", "Suriname", "Suriname", "597"], ["SJ", "Svalbard et Île Jan Mayen", "Svalbard and Jan Mayen", "47"], ["SE", "Suède", "Sweden", "46"], ["CH", "Suisse", "Switzerland", "41"], ["SY", "Syrie", "Syria", "963"], ["TW", "Taïwan", "Taiwan", "886"], ["TJ", "Tadjikistan", "Tajikistan", "992"], ["TZ", "Tanzanie", "Tanzania", "255"], ["TH", "Thaïlande", "Thailand", "66"], ["GM", "Gambie", "The Gambia", "220"], ["TL", "Timor-Leste", "Timor-Leste", "670"], ["TG", "Togo", "Togo", "228"], ["TK", "Tokelau", "Tokelau", "690"], ["TO", "Tonga", "Tonga", "676"], ["TT", "Trinité-et-Tobago", "Trinidad and Tobago", "1"], ["TN", "Tunisie", "Tunisia", "216"], ["TM", "Turkménistan", "Turkmenistan", "993"], ["TC", "Îles Turques-et-Caïques", "Turks and Caicos Islands", "1"], ["TV", "Tuvalu", "Tuvalu", "688"], ["TR", "Turquie", "Türkiye", "90"], ["UG", "Ouganda", "Uganda", "256"], ["UA", "Ukraine", "Ukraine", "380"], ["AE", "Émirats Arabes Unis", "United Arab Emirates", "971"], ["GB", "Royaume-Uni", "United Kingdom", "44"], ["US", "États-Unis", "United States", "1"], ["UY", "Uruguay", "Uruguay", "598"], ["VI", "Îles Vierges américaines", "US Virgin Islands", "1"], ["UZ", "Ouzbékistan", "Uzbekistan", "998"], ["VU", "Vanuatu", "Vanuatu", "678"], ["VA", "Vatican", "Vatican City", "39"], ["VE", "Venezuela", "Venezuela", "58"], ["VN", "Vietnam", "Vietnam", "84"], ["WF", "Wallis-et-Futuna", "Wallis and Futuna", "681"], ["EH", "Sahara occidental", "Western Sahara", "212"], ["YE", "Yémen", "Yemen", "967"], ["ZM", "Zambie", "Zambia", "260"], ["ZW", "Zimbabwe", "Zimbabwe", "263"]];
+  function paysParIso(iso){for(var i=0;i<LISTE_PAYS.length;i++)if(LISTE_PAYS[i][0]===iso)return LISTE_PAYS[i];return null;}
+  function isoDe(p){if(p.iso&&paysParIso(p.iso))return p.iso;var n=String(p.name||'').trim().toLowerCase();if(!n)return '';
+    for(var i=0;i<LISTE_PAYS.length;i++){var x=LISTE_PAYS[i];if(x[1].toLowerCase()===n||x[2].toLowerCase()===n||(x[0]==='RE'&&n==='réunion'))return x[0];}return '';}
+  function paysSelect(p){var iso=isoDe(p),h='<select class="py_iso" aria-label="Country or island"><option value="">Choose the country…</option>';
+    if(p.name&&!iso)h+='<option value="~" selected>'+esc(p.en||p.name)+' (typed by hand)</option>';
+    LISTE_PAYS.forEach(function(x){h+='<option value="'+x[0]+'"'+(x[0]===iso?' selected':'')+'>'+esc(x[2])+'</option>';});return h+'</select>';}
+  // English name of a country, from its French name (the name the server uses).
+  function enDe(nom){var p=(state.pays||[]).filter(function(x){return x.name===nom;})[0];if(p&&p.en)return p.en;
+    for(var i=0;i<LISTE_PAYS.length;i++)if(LISTE_PAYS[i][1]===nom)return LISTE_PAYS[i][2];return nom||'';}
+  function enP(p){return p?(p.en||p.name||''):'';}
+  function paysRow(p){
+    p=p||{};
+    return '<div class="chrow pyrow" data-id="'+esc(p.id||'')+'" data-name="'+esc(p.name||'')+'" data-en="'+esc(p.en||'')+'">'
+      +paysSelect(p)
+      +'<input class="py_ind" inputmode="numeric" placeholder="Dialling code (e.g. 230)" aria-label="Dialling code" value="'+esc(p.indicatif||'')+'">'
+      +'<input class="py_resp" placeholder="Coordinator (first and last name)" aria-label="Coordinator’s name" value="'+esc(p.resp||'')+'">'
+      +'<input class="py_tel" type="tel" inputmode="tel" placeholder="Coordinator’s WhatsApp" aria-label="Coordinator’s WhatsApp number" value="'+esc(p.tel||'')+'">'
+      +'<button type="button" class="insdel pydel" title="Remove" aria-label="Remove this country">×</button></div>';
+  }
+  function paysCodeRow(p){
+    var etat=p.aCode?'<span class="cs cs-ok">Code created on '+esc(jourFr(p.depuis))+'</span>':'<span class="cs cs-aucun">No coordinator code yet</span>';
+    var n=(state.churches||[]).filter(function(c){return (c.pays||'re')===p.id;}).length;
+    return '<li class="crow"><div><div class="cnom">'+esc(enP(p))+' <span class="det">· +'+esc(p.indicatif||'')+' · '+pl(n,'church','churches')+'</span></div>'+etat
+      +'<span class="ctel">'+(p.resp?'Coordinator: '+esc(p.resp)+(p.tel?' · '+esc(p.tel):''):'No coordinator yet')+'</span></div>'
+      +'<button type="button" class="pdfbtn pynew" data-id="'+esc(p.id)+'" data-name="'+esc(enP(p))+'" data-a="'+(p.aCode?'1':'')+'">'+(p.aCode?'Reset their code':'Create their code')+'</button></li>';
+  }
+  function paysCarte(x){
+    var p=(state.pays||[]).filter(function(e){return e.id===x.id;})[0]||{}, wa=waNum(p.tel,p.indicatif), bot=tgInfo&&tgInfo.bot;
+    var msg='Hello'+(p.resp?' '+p.resp:'')+', here is your coordinator code for the Hinneni follow-up in '+enDe(x.name)+': '+x.code
+      +'\n\nOpen https://hinneni-suivi.pages.dev and enter this code. You will see the churches of your country: you can add them, then create and send each leader’s code (“Settings” tab).'
+      +(bot?'\n\nTelegram: open https://t.me/'+bot+' , tap “Start”, then send it this same code. You will receive the sign-ups from churches in your country that are not linked yet.':'')
+      +'\n\nThis code is yours alone: don’t forward it to anyone and don’t post it in any group.';
+    return '<div class="ncodes" id="npays"><p class="ncodes-t">Send this now</p><p class="ncodes-d">This code will not be shown again once you leave this screen.</p>'
+      +'<div class="ncode"><p class="ncode-k">Coordinator code · '+esc(enDe(x.name))+'</p><p class="ncode-v">'+esc(x.code)+'</p>'
+      +(wa?'<div class="ncode-b"><button type="button" class="pdfbtn ccopie" data-code="'+esc(x.code)+'">Copy</button>'
+          +'<a class="fbtn wa" href="https://wa.me/'+esc(wa)+'?text='+encodeURIComponent(msg)+'" target="_blank" rel="noopener">Send to the coordinator, privately</a></div>'
+        :'<p class="ncode-sans">No number for this coordinator. Copy the code and send it <b>in a private message, never in a group</b>.</p>'
+          +'<div class="ncode-b"><button type="button" class="pdfbtn ccopie" data-code="'+esc(x.code)+'">Copy</button></div>')
+      +'</div></div>';
+  }
+  function renderPays(){
+    var ps=state.pays||[];
+    return '<section id="pays"><h2>Countries and their coordinators</h2>'
+      +'<p class="lead">The follow-up can be used outside Réunion. Each country (or island) has its <strong>dialling code</strong>, so that the WhatsApp buttons call the right number, and can have a <strong>coordinator</strong>. With their code, the coordinator only sees the churches of their country: they add them and create each leader’s code. You see everything.</p>'
+      +'<form id="pyform"><div id="pyrows">'+(ps.length?ps.map(paysRow).join(''):paysRow())+'</div>'
+      +'<div class="actions" style="margin-top:6px"><button type="button" id="pyadd" class="primary vert">+ Add a country</button></div>'
+      +'<div class="actions"><button type="submit" class="primary">Save the countries</button><span class="status" id="pystatus"></span></div></form>'
+      +(nouveauPaysCode?paysCarte(nouveauPaysCode):'')
+      +(ps.length?'<ul class="crows">'+ps.map(paysCodeRow).join('')+'</ul>':'')
+      +'<p class="det" style="margin-top:10px">Choose the country from the list: its dialling code fills in by itself, and its name will show in English for the sisters who read the page in English. An island that belongs to a country (Rodrigues for Mauritius, for example) goes under that country.</p>'
+      +'</section>';
+  }
+  // ---------- Telegram: how it works and which churches are linked ----------
+  function renderTg(){
+    var h='<section id="tg"><h2>Telegram alerts</h2>'
+      +'<p class="lead">When a woman signs up on the Me voici page, the Telegram bot immediately sends her first name and number <strong>to the leader of her church</strong>, as a private message. Nothing to watch: the sign-up arrives on her phone by itself. It works the same way in Réunion and in other countries.</p>';
+    if(!tgInfo)return h+'<p class="det">Reading the state of the bot…</p></section>';
+    if(!tgInfo.actif)return h+'<div class="alert">The bot is not connected to this follow-up: the <b>TG_TOKEN</b> secret is missing in Cloudflare. Everything else works, but no alert is sent.</div></section>';
+    var bot=tgInfo.bot;
+    h+='<div class="tgbox"><p class="tgbot">'+(bot?'<a href="https://t.me/'+esc(bot)+'" target="_blank" rel="noopener">@'+esc(bot)+'</a>':'Bot with no readable name')+'</p>'
+      +(tgInfo.branche?'<span class="cs cs-ok">Connected to this follow-up: messages are arriving.</span>'
+        :'<span class="cs cs-ancien">The bot is not connected to this follow-up (webhook). Codes sent to the bot will get no answer.</span>')
+      +(tgInfo.erreur?'<p class="det">Last error reported by Telegram: '+esc(tgInfo.erreur)+'</p>':'')+'</div>';
+    h+='<p style="margin:14px 0 4px"><b>For the leader, just once:</b></p><ol class="tgsteps">'
+      +'<li>On her phone, she opens '+(bot?'<b>t.me/'+esc(bot)+'</b>':'the bot')+' (or searches for '+(bot?'<b>@'+esc(bot)+'</b>':'its name')+' in Telegram) and taps “Start”.</li>'
+      +'<li>She sends the bot <b>her church’s code</b>, the same one she uses to enter the follow-up.</li>'
+      +'<li>The bot replies “Linked”. From then on, every sign-up for her church reaches her as a message.</li></ol>'
+      +'<p style="margin:12px 0 4px"><b>Good to know:</b></p><ol class="tgsteps">'
+      +'<li>A church not linked yet? The sign-up goes to <b>the coordinator of its country</b> if they have sent their code to the bot, otherwise <b>to the pastor</b> (admin code). Nobody is lost.</li>'
+      +'<li>A new code breaks the link. The leader simply sends her new code to the bot.</li>'
+      +'<li>The bot only reads the codes sent to it. It sees no other conversation.</li></ol>';
+    var eg=tgInfo.eglises||[];
+    if(eg.length){
+      var nl=eg.filter(function(e){return e.lie;}).length;
+      h+='<p style="margin:16px 0 0"><b>Churches linked: '+nl+' of '+eg.length+'</b></p><ul class="tgliste">'
+        +eg.map(function(e){return '<li><span>'+esc(e.name)+'</span>'+(e.lie?'<span class="tgok">linked</span>':'<span class="tgnon">not linked yet</span>')+'</li>';}).join('')+'</ul>';
+    }
+    var lp=(tgInfo.pays||[]);
+    if(lp.length){
+      h+='<p style="margin:16px 0 0"><b>Coordinators</b></p><ul class="tgliste">'
+        +lp.map(function(p){return '<li><span>'+esc(enP(p))+'</span>'+(p.lie?'<span class="tgok">linked</span>':'<span class="tgnon">not linked yet</span>')+'</li>';}).join('')
+        +(role==="admin"?'<li><span>Pastor (admin code)</span>'+(tgInfo.pasteur?'<span class="tgok">linked</span>':'<span class="tgnon">not linked yet</span>')+'</li>':'')+'</ul>';
+    }
+    return h+'</section>';
+  }
+  function chargeTg(){
+    if(tgCharge)return; tgCharge=true;
+    api('/api/tginfo').then(function(r){tgInfo=r;},function(){tgInfo={actif:false,erreur:''};}).then(function(){
+      var x=document.getElementById('tg'); if(x)x.outerHTML=renderTg();
+    });
+  }
   function renderReglages(){
     var chs=state.churches||[];
     var anciens=chs.filter(function(c){return c.ancien;}).length, sansTel=chs.filter(function(c){return !c.tel;}).length;
-    var h='<section><h2>Churches and their leaders</h2>'
-      +'<p class="lead">For each church: its name, written exactly as in the list on the Me voici page, and the <strong>WhatsApp number of its leader</strong>. This number is used for one thing only: sending her the code in a private message. Only the admin code can see it.</p>'
+    var nomP=monPays?enP(monPays):'';
+    var h=(role==="admin"?renderPays():'')
+      +'<section><h2>Churches and their leaders'+(nomP?' · '+esc(nomP):'')+'</h2>'
+      +'<p class="lead">For each church: its name, as it will appear in the list on the Me voici page (the list updates itself), the <strong>first name of its leader</strong> and her <strong>WhatsApp number</strong>. The number is used for one thing only: sending her the code in a private message. Write it the way it is written in the country'+(role==="pays"&&monPays?' (dialling code +'+esc(monPays.indicatif||'')+')':'')+'. Only '+(role==="admin"?'you and the country coordinator can see it':'you and the follow-up coordinator can see it')+'.</p>'
       +'<form id="reg"><div id="chrows">'+(chs.length?chs.map(chRow).join(''):chRow())+'</div>'
       +'<div class="actions" style="margin-top:6px"><button type="button" id="chadd" class="primary vert">+ Add a church</button></div>'
       +'<div class="actions"><button type="submit" class="primary">Save the list</button><span class="status" id="rstatus"></span></div></form></section>';
     h+='<section id="codes"><h2>Leaders’ codes</h2>'
-      +'<p class="lead">Each church has <strong>its own code</strong>: its leader only sees her own sign-ups and reports. The code is created at random by the system: two words and four digits (for example <em>piano-lotus-4827</em>). It is <strong>shown only once</strong>, here, when you create it. The WhatsApp button sends it <strong>privately</strong>, straight to the leader.</p>'
+      +'<p class="lead">Each church has <strong>its own code</strong>: its leader only sees her own sign-ups and reports. The code is created at random by the system: two words and four digits (for example <em>piano-lotus-4827</em>). It is <strong>shown only once</strong>, here, when you create it. The WhatsApp button sends it <strong>privately</strong>, straight to the leader, with the link to the Telegram bot.</p>'
       +'<div class="note" style="margin:0 0 16px"><b>A leader forgot or lost her code, or it has been passed around?</b> Tap “Reset the code” next to her church: a new code is created, and the old one stops working at once.</div>';
     if(nouveauxCodes.length){
       h+='<div class="ncodes" id="ncodes"><p class="ncodes-t">Send these now</p><p class="ncodes-d">These codes will not be shown again once you leave this screen. If the leader receives sign-ups on Telegram, she must also send her new code to the bot.</p>'
@@ -1810,9 +2077,10 @@ function appEN(){
     if(anciens) h+='<div class="alert">'+(anciens===1?'1 church still has an old code. Old codes':anciens+' churches still have an old code. These old codes')+' all look alike: someone who knows one can guess the others. Renew '+(anciens===1?'it':'them')+'.</div>';
     if(chs.length){
       h+='<ul class="crows">'+chs.map(codeRow).join('')+'</ul>'
-        +'<div class="actions"><button type="button" class="primary" id="ctous">Reset the codes of all '+chs.length+' churches</button><span class="status" id="cstatus" role="status"></span></div>';
+        +'<div class="actions"><button type="button" class="primary" id="ctous">'+(chs.length===1?'Reset the code of this church':'Reset the codes of all '+chs.length+' churches')+'</button><span class="status" id="cstatus" role="status"></span></div>';
     } else h+='<p class="empty">No churches yet. Add them above.</p>';
-    h+='</section>';
+    h+='</section>'+renderTg();
+    if(role!=="admin")return h;
     return h
       +'<section><h2>Your admin code</h2>'
       +'<p class="lead">The code that opens this view, the one that sees every church. Changing it here changes it <strong>right away</strong>, with nothing to redeploy, and the old one stops working at once, for you and for anyone who may have written it down.</p>'
@@ -2160,9 +2428,9 @@ function appEN(){
       +'<p class="lead">You answer the questions, the result appears, and you can print it to keep. Nothing is saved: it stays between each woman and God. You can also send them to the sisters.</p>'
       +liste(d.metres,metreCard)+'</section>';
 
-    if(role==="admin"){
+    if(gere()){
       h+='<section><h2>For the pastor <span class="count">'+d.adm.length+' documents</span></h2>'
-        +'<p class="lead">Admin code only. These documents do not appear for church leaders.</p>'
+        +'<p class="lead">For the admin code and country coordinators’ codes only. These documents do not appear for church leaders.</p>'
         +liste(d.adm)+'</section>';
     }
 
@@ -2337,15 +2605,15 @@ function appEN(){
     var root=document.getElementById('root');
     var body=tab==="dash"?renderDash():(tab==="form"?renderForm():(tab==="inscr"?renderInscr():(tab==="res"?renderRessources():renderReglages())));
     // Four tabs, one simple name each, all visible on a phone.
-    var T=role==="admin"
+    var T=gere()
       ?[['dash','Churches'],['form','A report'],['inscr','Sign-ups'],['res','Tools'],['reg','Settings']]
       :[['dash','My church'],['form','My report'],['inscr','My sign-ups'],['res','My tools']];
     var tabs=T.map(function(t){
       return '<button class="tab" type="button" role="tab" data-t="'+t[0]+'" aria-selected="'+(tab===t[0])+'">'
         +'<span class="l">'+t[1]+'</span></button>';
     }).join('');
-    var sub=role==="church"?('Church: '+esc(myEglise)):'All churches';
-    var titre=role==="admin"?'Church follow-up':'Your church’s follow-up';
+    var sub=role==="church"?('Church: '+esc(myEglise)):(role==="pays"&&monPays?('Country: '+esc(enP(monPays))):'All churches');
+    var titre=gere()?'Church follow-up':'Your church’s follow-up';
     var accueil=(tab==="dash"); // the large photo only on the first screen
 
     root.innerHTML=
@@ -2354,7 +2622,7 @@ function appEN(){
       +'<span class="top-d">'+window.langueBtn()+'<button type="button" class="quit" id="quit">Sign out</button></span>'
       +'</div></div>'
       +'<div class="hero'+(accueil?'':' court')+'"><div class="wrap gutter hero-in"><div>'
-      +'<span class="filet"></span><p class="kicker">'+esc(role==="admin"?'Overview · all churches':'Leader’s space')+'</p>'
+      +'<span class="filet"></span><p class="kicker">'+esc(role==="admin"?'Overview · all churches':(role==="pays"?'Coordination · '+(monPays?enP(monPays):''):'Leader’s space'))+'</p>'
       +'<h1 class="titre" id="gohome" title="Back to the first screen">'+titre+'</h1>'
       +'<p class="sous">'+sub+'</p></div>'
       +(accueil?'<figure class="port"><img src="portrait.webp" width="620" height="1010" alt="" decoding="async">'
@@ -2366,6 +2634,7 @@ function appEN(){
       +'</main>'
       +'<img class="fleurs" src="fleurs.webp" width="1600" height="211" alt="" decoding="async">';
     wire();
+    if(tab==="reg")chargeTg();
     if(tab==="res"){ wireConducteur(); if(C.marche){ startTick(); garderAllume(); } }
   }
 
@@ -2384,13 +2653,13 @@ function appEN(){
     var q=document.getElementById('quit');
     if(q)q.addEventListener('click',function(){
       try{sessionStorage.removeItem(CODEK);}catch(e){}
-      role="";myEglise="";state={eglises:[],entries:[],churches:[]};inscriptions=[];
+      role="";myEglise="";monPays=null;tgInfo=null;tgCharge=false;nouveauPaysCode=null;state={eglises:[],entries:[],churches:[]};inscriptions=[];
       gate('');
     });
     document.querySelectorAll('.tab').forEach(function(b){b.addEventListener('click',function(){
       var t=b.getAttribute('data-t');
-      if(tab==="reg"&&t!=="reg"&&(nouveauxCodes.length||secoursMontre)&&!confirm('The codes on screen will not be shown again. Have you written them down or sent them?'))return;
-      if(t!=="reg"){nouveauxCodes=[];secoursMontre='';}
+      if(tab==="reg"&&t!=="reg"&&(nouveauxCodes.length||secoursMontre||nouveauPaysCode)&&!confirm('The codes on screen will not be shown again. Have you written them down or sent them?'))return;
+      if(t!=="reg"){nouveauxCodes=[];secoursMontre='';nouveauPaysCode=null;}
       tab=t;render();window.scrollTo(0,0);});});
 
     document.querySelectorAll('.cx[data-c]').forEach(function(b){b.addEventListener('click',function(){
@@ -2445,7 +2714,7 @@ function appEN(){
           var box=document.getElementById('fichebox');
           box.innerHTML='<div class="merci" role="status" tabindex="-1"><p class="merci-t">Sent. Thank you.</p>'
             +'<p class="merci-d">Your '+esc(moisLabel(e.mois))+' report for '+esc(e.eglise)+' has arrived. There is nothing else you need to do.</p>'
-            +'<div class="actions"><button type="button" class="primary" id="mvoir">See '+(role==="admin"?'the churches':'my church')+'</button>'
+            +'<div class="actions"><button type="button" class="primary" id="mvoir">See '+(gere()?'the churches':'my church')+'</button>'
             +'<button type="button" class="pdfbtn" id="mautre">Fill in another report</button></div></div>';
           window.scrollTo(0,0);var m=box.querySelector('.merci');if(m)m.focus({preventScroll:true});
           document.getElementById('mvoir').onclick=function(){tab="dash";render();window.scrollTo(0,0);};
@@ -2462,13 +2731,15 @@ function appEN(){
     var r=document.getElementById('reg');
     if(r)r.addEventListener('submit',async function(ev){ev.preventDefault();var st=document.getElementById('rstatus');
       var arr=[].map.call(document.querySelectorAll('#chrows .chrow'),function(row){
-        var tl=row.querySelector('.ch_tel');
-        return {id:row.getAttribute('data-id')||'',name:(row.querySelector('.ch_name').value||'').trim(),tel:tl?(tl.value||'').trim():''};}).filter(function(c){return c.name;});
+        var tl=row.querySelector('.ch_tel'),rp=row.querySelector('.ch_resp'),py=row.querySelector('.ch_pays');
+        var old=(state.churches||[]).filter(function(c){return c.id===row.getAttribute('data-id');})[0];
+        return {id:row.getAttribute('data-id')||'',name:(row.querySelector('.ch_name').value||'').trim(),tel:tl?(tl.value||'').trim():'',resp:rp?(rp.value||'').trim():'',
+          pays:py?py.value:(old&&old.pays)||(monPays&&monPays.id)||'re'};}).filter(function(c){return c.name;});
       st.className="status";st.textContent="Saving…";
       try{var res=await api('/api/roster',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({churches:arr})});
-        state.churches=res.churches||[];state.eglises=res.eglises||[];
+        state.churches=res.churches||[];state.eglises=res.eglises||[];await rafraichir();tgInfo=null;tgCharge=false;
         render();var st2=document.getElementById('rstatus');if(st2){st2.className="status ok";st2.textContent="List saved. A church you added still needs its code (further down).";}}
-      catch(err){st.className="status err";st.textContent=err.status===400?"Two churches have the same name.":(err.code==='unauthorized'?"Admin only.":"Failed, try again.");}
+      catch(err){var e=(err.body||{}).error;st.className="status err";st.textContent=err.status===400?(e==='nom_reserve'?"“Autre” (Other) is reserved: choose another name.":(e==='pays_inconnu'?"Unknown country: save the list of countries first.":"Two churches have the same name (perhaps in another country).")):(err.code==='unauthorized'?"Admin only.":"Failed, try again.");}
     });
 
     // Leaders’ codes: create a code for one church, or for all of them
@@ -2492,6 +2763,34 @@ function appEN(){
       creeCodes({tous:true},'Reset the codes of all '+n+' churches?\n\nAll the old codes will stop working right away. You will have to send each leader her new code.'
         +(st?'\n\nCareful: '+(st===1?'1 church has':st+' churches have')+' no WhatsApp number. For '+(st===1?'it':'them')+', you will have to copy the code and send it yourself, privately.':''));
     });
+    // Countries (general admin)
+    // Choisir un pays dans la liste remplit son indicatif.
+    function wirePyIso(){document.querySelectorAll('.py_iso').forEach(function(s){s.onchange=function(){var x=paysParIso(s.value),row=s.closest('.pyrow'),ind=row&&row.querySelector('.py_ind');if(x&&ind)ind.value=x[3];};});}
+    function wirePyDel(){document.querySelectorAll('.pydel').forEach(function(b){b.onclick=function(){var row=b.closest('.pyrow');if(row)row.remove();};});}
+    var pa=document.getElementById('pyadd');
+    if(pa)pa.addEventListener('click',function(){document.getElementById('pyrows').insertAdjacentHTML('beforeend',paysRow());wirePyDel();
+      var ins=document.querySelectorAll('#pyrows .py_iso');if(ins.length)ins[ins.length-1].focus();wirePyIso();});
+    wirePyDel();wirePyIso();
+    var pf=document.getElementById('pyform');
+    if(pf)pf.addEventListener('submit',async function(ev){ev.preventDefault();var st=document.getElementById('pystatus');
+      var arr=[].map.call(document.querySelectorAll('#pyrows .pyrow'),function(row){
+        function v(c){var e=row.querySelector(c);return e?(e.value||'').trim():'';}
+        var iso=v('.py_iso'),x=paysParIso(iso);
+        return {id:row.getAttribute('data-id')||'',iso:x?x[0]:'',name:x?x[1]:(iso==='~'?row.getAttribute('data-name')||'':''),en:x?x[2]:(iso==='~'?row.getAttribute('data-en')||'':''),indicatif:v('.py_ind'),resp:v('.py_resp'),tel:v('.py_tel')};}).filter(function(p){return p.name;});
+      st.className="status";st.textContent="Saving…";
+      try{var res=await api('/api/pays',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pays:arr})});
+        state.pays=res.pays||[];await rafraichir();tgInfo=null;tgCharge=false;render();
+        var s2=document.getElementById('pystatus');if(s2){s2.className="status ok";s2.textContent="Countries saved.";}}
+      catch(err){var b=err.body||{};st.className="status err";st.textContent=b.error==='indicatif_manquant'?("Enter the dialling code of "+(b.pays?enDe(b.pays):'this country')+" (e.g. 230 for Mauritius)."):b.error==='pays_non_vide'?((b.pays?enDe(b.pays):'This country')+" still has churches: move or remove them first."):b.error==='nom_en_double'?"Two countries have the same name.":b.error==='aucun_pays'?"There must be at least one country.":"Failed, try again.";}
+    });
+    document.querySelectorAll('.pynew').forEach(function(b){b.addEventListener('click',async function(){
+      var nom=b.getAttribute('data-name');
+      if(!confirm(b.getAttribute('data-a')?('Reset the code of the coordinator for '+nom+'?\n\nThe old one will stop working, and their Telegram link will be cut.'):('Create the code of the coordinator for '+nom+'?')))return;
+      try{var res=await api('/api/payscode',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:b.getAttribute('data-id')})});
+        state.pays=res.tous||state.pays;nouveauPaysCode={id:res.pays.id,name:res.pays.name,code:res.code};render();
+        var n=document.getElementById('npays');if(n)n.scrollIntoView({block:'start',behavior:'smooth'});}
+      catch(e){b.textContent='Didn’t work, try again';}
+    });});
     var sn=document.getElementById('secnew');
     if(sn)sn.addEventListener('click',async function(){
       if(state.secours&&!confirm('Replace your recovery code?\n\nThe old one will stop working.'))return;
@@ -2599,12 +2898,16 @@ function appEN(){
     });
   }
 
+  // Reads the state again (countries, dialling codes) without changing the current tab.
+  async function rafraichir(){
+    try{var r=await api('/api/state');state.pays=r.pays||state.pays;state.indicatifs=r.indicatifs||state.indicatifs;state.churches=r.churches||state.churches;state.eglises=r.eglises||state.eglises;}catch(e){}
+  }
   async function load(){
     if(!getCode()){gate('');return;}
     try{
       var res=await api('/api/state');
-      role=res.role||"";myEglise=res.eglise||"";
-      state={eglises:res.eglises||[],entries:res.entries||[],churches:res.churches||[],secours:res.secours||''};
+      role=res.role||"";myEglise=res.eglise||"";monPays=res.monPays||null;
+      state={eglises:res.eglises||[],entries:res.entries||[],churches:res.churches||[],secours:res.secours||'',pays:res.pays||[],indicatifs:res.indicatifs||{}};
       try{var ins=await api('/api/inscriptions');inscriptions=(ins&&ins.inscriptions)||[];}catch(e){inscriptions=[];}
       tab="dash";render();
     }
