@@ -7,7 +7,7 @@
 <title>Le suivi de ton église · Your church’s follow-up</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,400&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap">
 <style>
 :root{
   --paper:#FAF3EF; --card:#FFFFFF; --stage:#F4E7E3; --band:#2A1218; --band-ink:#F6ECE9;
@@ -436,6 +436,45 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
 .gate-langue{position:absolute;top:max(18px,env(safe-area-inset-top,0px));right:max(22px,env(safe-area-inset-right,0px))}
 @media (max-width:440px){.top .retour .rtxt{display:none}.top-in{flex-wrap:nowrap;gap:8px}.top-d{gap:8px}
   .langue button{min-width:40px;padding:0 8px}.quit{padding:9px 11px}}
+/* ===== Habillage « Me voici » : trois teintes, comme sur la page d'accueil. ===== */
+:root{
+  --paper:#2B0C22;--card:#36112C;--stage:#33102A;--band:#22081A;--band-ink:#FFF9EE;
+  --ink:#F3E9E4;--ink2:#D8C9CF;--ink3:#B9A8B1;
+  --accent:#D9A441;--accent-vif:#E9C27A;--accent-pale:rgba(217,164,65,.16);
+  --or:#E9C27A;--vert:#9CCBB4;--crit:#F0A08E;--rule:rgba(255,255,255,.16);--on-accent:#22081A;
+  --serif:'Cormorant Garamond','EB Garamond',Garamond,Georgia,serif;
+  --sans:'EB Garamond',Garamond,Georgia,'Times New Roman',serif;
+}
+:root[data-theme="bleu"]{--paper:#F5F7FB;--card:#FFFFFF;--stage:#EEF2F9;--band:#0A1630;--band-ink:#FFFFFF;--ink:#0E1930;--ink2:#3E4A63;--ink3:#7D8AA3;--accent:#13295E;--accent-vif:#1F62B8;--accent-pale:#E1E7F2;--or:#B7851F;--vert:#19794F;--crit:#B5432F;--rule:#D9E1EE;--on-accent:#FFFFFF}
+:root[data-theme="vert"]{--paper:#F4F8F5;--card:#FFFFFF;--stage:#EDF4EF;--band:#08201A;--band-ink:#FFFFFF;--ink:#0D1F18;--ink2:#40564C;--ink3:#7E978A;--accent:#0F4030;--accent-vif:#19794F;--accent-pale:#E0ECE5;--or:#B7851F;--vert:#19794F;--crit:#B5432F;--rule:#D7E4DB;--on-accent:#FFFFFF}
+body{font-size:17.5px}
+h1,h2,h3{font-weight:600;letter-spacing:-.01em}
+/* La barre du haut, comme le menu de Me voici */
+.top{background:var(--band);border-bottom:1px solid rgba(200,161,90,.28)}
+.top .retour{color:var(--band-ink)}
+.top .retour:hover{border-bottom-color:#D9A441}
+.top .quit{color:var(--band-ink);border-color:rgba(255,255,255,.25)}
+.top .langue{background:transparent;border-color:rgba(255,255,255,.3)}
+.top .langue button{color:rgba(255,255,255,.75)}
+.top .langue button+button{border-left-color:rgba(255,255,255,.3)}
+.langue button[aria-pressed="true"],.top .langue button[aria-pressed="true"]{background:#D9A441;color:#22081A}
+/* Les trois teintes */
+.teintes{display:inline-flex;align-items:center;gap:6px;padding:0 4px}
+.teintes button{appearance:none;width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.35);padding:0;cursor:pointer;background:var(--sw)}
+.teintes button[aria-checked="true"]{border-color:#D9A441;box-shadow:0 0 0 2px rgba(217,164,65,.45)}
+.teintes button:focus-visible{outline:2px solid #D9A441;outline-offset:2px}
+.gate .teintes button{border-color:var(--rule)}
+.gate-langue{display:flex;align-items:center;gap:10px}
+:root:not([data-theme]) input,:root:not([data-theme]) textarea,:root:not([data-theme]) select{background:#2B0C22;color:#F3E9E4;border-color:rgba(255,255,255,.28)}
+:root:not([data-theme]) ::placeholder{color:#B9A8B1}
+:root:not([data-theme]) .primary{color:#22081A}
+.top .retour{white-space:nowrap}
+@media (max-width:440px){.teintes{gap:3px;padding:0}.teintes button{width:20px;height:20px}.top .quit{padding:8px 8px;font-size:10.5px;letter-spacing:.06em}.top .langue button{min-width:34px;padding:0 6px}}
+/* portrait : le bas clair de la photo se fond dans le fond de page */
+.port img,.gport img{-webkit-mask-image:linear-gradient(to bottom,#000 78%,transparent 99%);mask-image:linear-gradient(to bottom,#000 78%,transparent 99%)}
+/* prune : bouton secondaire en filet d'or au lieu du vert pâle */
+html:not([data-theme]) button.primary.vert{background:transparent;color:var(--accent-vif);border:1px solid var(--accent);box-shadow:none}
+html:not([data-theme]) button.primary.vert:hover{background:var(--accent-pale)}
 </style>
 </head>
 <body>
@@ -446,16 +485,33 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
 // Le choix est gardé sur le téléphone. Sans choix, on suit la langue du téléphone.
 (function(){
   // ?lang=en (venant de la page Me voici) l'emporte, puis le choix gardé, puis la langue du téléphone.
+  var ut=null; try{ut=new URLSearchParams(location.search).get('teinte');}catch(e){}
   var L=null,u=null; try{u=new URLSearchParams(location.search).get('lang');}catch(e){}
   if(u==='fr'||u==='en'){L=u;try{localStorage.setItem('hin-langue',u);}catch(e){}
     try{history.replaceState(null,'',location.pathname+location.hash);}catch(e){}}
   if(!L){try{L=localStorage.getItem('hin-langue');}catch(e){}}
   if(L!=='fr'&&L!=='en') L=/^fr/i.test(navigator.language||'')?'fr':'en';
   window.LANGUE=L;
+  // ---------- La teinte : la même que sur Me voici (prune, bleu nuit, vert émeraude) ----------
+  var T=null;
+  if(ut==='prune'||ut==='bleu'||ut==='vert'){T=ut;try{localStorage.setItem('mv-teinte',ut);}catch(e){}}
+  if(!T){try{T=localStorage.getItem('mv-teinte');}catch(e){}}
+  if(T!=='bleu'&&T!=='vert')T='prune';
+  function metsTeinte(t){T=t;if(t==='prune')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',t);}
+  metsTeinte(T);
+  var NOMS={prune:L==='fr'?'Prune':'Plum',bleu:L==='fr'?'Bleu nuit':'Night blue',vert:L==='fr'?'Vert émeraude':'Emerald green'};
+  var SW={prune:'#4A1235',bleu:'#13295E',vert:'#0F4030'};
+  window.teintesBtn=function(){return '<span class="teintes" role="radiogroup" aria-label="'+(L==='fr'?'Couleurs':'Colours')+'">'
+    +['prune','bleu','vert'].map(function(t){return '<button type="button" role="radio" data-teinte="'+t+'" aria-checked="'+(t===T)+'" title="'+NOMS[t]+'" aria-label="'+NOMS[t]+'" style="--sw:'+SW[t]+'"></button>';}).join('')+'</span>';};
+  document.addEventListener('click',function(ev){
+    var b=ev.target.closest?ev.target.closest('[data-teinte]'):null; if(!b)return;
+    var t=b.getAttribute('data-teinte');metsTeinte(t);try{localStorage.setItem('mv-teinte',t);}catch(e){}
+    [].forEach.call(document.querySelectorAll('[data-teinte]'),function(x){x.setAttribute('aria-checked',String(x.getAttribute('data-teinte')===t));});
+  });
   document.documentElement.lang=L;
   document.title=L==='fr'?'Le suivi de ton église':'Your church’s follow-up';
   window.langueBtn=function(){
-    return '<span class="langue" role="group" aria-label="'+(L==='fr'?'Langue':'Language')+'">'
+    return window.teintesBtn()+'<span class="langue" role="group" aria-label="'+(L==='fr'?'Langue':'Language')+'">'
       +'<button type="button" data-langue="fr" lang="fr" aria-pressed="'+(L==='fr')+'" title="Français">FR</button>'
       +'<button type="button" data-langue="en" lang="en" aria-pressed="'+(L==='en')+'" title="English">EN</button></span>';
   };
@@ -470,8 +526,11 @@ ol.temps li.vu .tnom{text-decoration:underline;text-decoration-color:var(--accen
   });
   // Le retour vers Me voici garde la langue.
   document.addEventListener('click',function(ev){
-    var a=ev.target.closest?ev.target.closest('a[href^="https://me-voici.pages.dev"]'):null;
-    if(a)a.href='https://me-voici.pages.dev/?lang='+L;
+    var a=ev.target.closest?ev.target.closest('a[href^="https://me-voici.connaitre-et-partager.fr"]'):null;
+    if(!a)return;
+    var h=a.getAttribute('href');
+    if(/\/atelier\//.test(h)&&!/\.pdf$/.test(h)){a.href='https://me-voici.connaitre-et-partager.fr/atelier/?lang='+L+'&teinte='+T;return;}
+    if(!/\.pdf$/.test(h))a.href='https://me-voici.connaitre-et-partager.fr/?lang='+L+'&teinte='+T;
   },true);
 })();
 
@@ -1380,7 +1439,7 @@ function appFR(){
 
     root.innerHTML=
       '<div class="top"><div class="wrap gutter top-in">'
-      +'<a class="retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> <span class="rtxt">Retour à </span>Me voici</a>'
+      +'<a class="retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> <span class="rtxt">Retour à </span>Me voici</a>'
       +'<span class="top-d">'+window.langueBtn()+'<button type="button" class="quit" id="quit">Quitter</button></span>'
       +'</div></div>'
       +'<div class="hero'+(accueil?'':' court')+'"><div class="wrap gutter hero-in"><div>'
@@ -1597,7 +1656,7 @@ function appFR(){
     stopTick();
     var root=document.getElementById('root');
     root.innerHTML='<div class="gate">'
-      +'<a class="retour gate-retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
+      +'<a class="retour gate-retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
       +'<div class="gate-langue">'+window.langueBtn()+'</div>'
       +'<figure class="gport"><img src="portrait.webp" width="620" height="1010" alt="" decoding="async"></figure>'
       +'<span class="kicker">FACSAR · FEAR · Océan Indien</span>'
@@ -1622,7 +1681,7 @@ function appFR(){
   function oubli(){
     var root=document.getElementById('root');
     root.innerHTML='<div class="gate">'
-      +'<a class="retour gate-retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
+      +'<a class="retour gate-retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> Retour à Me voici</a>'
       +'<div class="gate-langue">'+window.langueBtn()+'</div>'
       +'<span class="kicker">Code admin oublié</span><h1>Choisis un nouveau code</h1>'
       +'<p class="lead">Il te faut ton <b>code de secours</b>, celui que tu as noté sur papier.</p>'
@@ -2622,7 +2681,7 @@ function appEN(){
 
     root.innerHTML=
       '<div class="top"><div class="wrap gutter top-in">'
-      +'<a class="retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> <span class="rtxt">Back to </span>Me voici</a>'
+      +'<a class="retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> <span class="rtxt">Back to </span>Me voici</a>'
       +'<span class="top-d">'+window.langueBtn()+'<button type="button" class="quit" id="quit">Sign out</button></span>'
       +'</div></div>'
       +'<div class="hero'+(accueil?'':' court')+'"><div class="wrap gutter hero-in"><div>'
@@ -2839,7 +2898,7 @@ function appEN(){
     stopTick();
     var root=document.getElementById('root');
     root.innerHTML='<div class="gate">'
-      +'<a class="retour gate-retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Back to Me voici</a>'
+      +'<a class="retour gate-retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> Back to Me voici</a>'
       +'<div class="gate-langue">'+window.langueBtn()+'</div>'
       +'<figure class="gport"><img src="portrait.webp" width="620" height="1010" alt="" decoding="async"></figure>'
       +'<span class="kicker">FACSAR · FEAR · Indian Ocean</span>'
@@ -2864,7 +2923,7 @@ function appEN(){
   function oubli(){
     var root=document.getElementById('root');
     root.innerHTML='<div class="gate">'
-      +'<a class="retour gate-retour" href="https://me-voici.pages.dev/"><span aria-hidden="true">←</span> Back to Me voici</a>'
+      +'<a class="retour gate-retour" href="https://me-voici.connaitre-et-partager.fr/"><span aria-hidden="true">←</span> Back to Me voici</a>'
       +'<div class="gate-langue">'+window.langueBtn()+'</div>'
       +'<span class="kicker">Forgotten admin code</span><h1>Choose a new code</h1>'
       +'<p class="lead">You need your <b>recovery code</b>, the one you wrote down on paper.</p>'
