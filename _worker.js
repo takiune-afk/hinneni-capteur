@@ -714,13 +714,28 @@ async function handleApi(request, env) {
   return json({ error: "not_found" }, 404);
 }
 
+// La page du suivi habite désormais sur le site Me voici (un seul dépôt pour tout ce qui se voit).
+// Ce projet ne garde que le moteur : /api/... (codes, fiches, inscriptions, Telegram, documents).
+const PAGE_SUIVI = "https://me-voici.connaitre-et-partager.fr/suivi/";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) return handleApi(request, env);
+    if (url.pathname.startsWith("/api/")) {
+      // La page appelle le moteur depuis une autre adresse : chaque réponse porte les en-têtes CORS.
+      // Le code voyage dans l'en-tête x-capteur-code, jamais dans un cookie tiers.
+      const res = await handleApi(request, env);
+      const h = new Headers(res.headers);
+      for (const [k, v] of Object.entries(CORS)) h.set(k, v);
+      h.set("access-control-expose-headers", "content-disposition");
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+    }
     // Accès direct aux documents bloqué : ils ne sortent que par /api/doc, après le code.
     if (url.pathname.startsWith("/docs/")) return new Response("Not found", { status: 404 });
-    // tout le reste : les fichiers statiques (index.html, etc.)
-    return env.ASSETS.fetch(request);
+    // Les anciens liens (messages WhatsApp, favoris) mènent à la nouvelle adresse de la page.
+    if (request.method === "GET" || request.method === "HEAD") {
+      return Response.redirect(PAGE_SUIVI + url.search, 301);
+    }
+    return new Response("Not found", { status: 404 });
   },
 };
