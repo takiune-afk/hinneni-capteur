@@ -1161,7 +1161,9 @@ function appFR(){
   function renderRessources(){
     var d=docList();
     var ouvrir='Touche un document pour l\'ouvrir. Tu peux ensuite l\'imprimer ou le télécharger.';
-    var h='<section><h2>Ce qu\'il te faut ce mois <span class="count">'+d.mois5.length+' documents</span></h2>'
+    // Animer en ligne : l'atelier et ses deux documents, en tête des outils.
+    var enligne='<section><div class="duobox" style="margin-top:0"><span class="duotag">En ligne</span><h3>Animer en ligne</h3><p>Pour faire le séminaire Hinneni à deux ou en groupe de 6, par appel vidéo WhatsApp. Ouvre l\'atelier, puis partage ton écran dans l\'appel : les autres n\'ont rien à ouvrir.</p><ul class="rows"><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/?lang=fr" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">L\'atelier en ligne</span><span class="rd">Les séances à deux et en groupe de 6 : les cartes, le sablier, la clochette, les gestes de l\'écoute.</span></span></a></li><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/cartes-fr.pdf" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">Le jeu de cartes à imprimer</span><span class="rd">PDF, 5 pages A4, 45 cartes à découper : écouter, les femmes qui ont entendu, le pas, les rôles, le verset partagé, je passe.</span></span></a></li><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/deroule-fr.pdf" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">Le déroulé d\'une page</span><span class="rd">PDF : les équipes, les gestes du partage, les deux rencontres, les six semaines, les retrouvailles.</span></span></a></li></ul></div></section>';
+    var h=enligne+'<section><h2>Ce qu\'il te faut ce mois <span class="count">'+d.mois5.length+' documents</span></h2>'
       +'<p class="lead">Les documents dont tu te sers à chaque cercle. '+ouvrir+'</p>'
       +liste(d.mois5)+'</section>';
 
@@ -2401,7 +2403,9 @@ function appEN(){
   function renderRessources(){
     var d=docList();
     var ouvrir='Tap a document to open it. You can then print or download it.';
-    var h='<section><h2>What you need this month <span class="count">'+d.mois5.length+' documents</span></h2>'
+    // Animer en ligne : l'atelier et ses deux documents, en tête des outils.
+    var enligne='<section><div class="duobox" style="margin-top:0"><span class="duotag">Online</span><h3>Leading online</h3><p>To do the Hinneni seminar in pairs or in a group of 6, over a WhatsApp video call. Open the workshop, then share your screen in the call: the others have nothing to open.</p><ul class="rows"><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/?lang=en" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">The online workshop</span><span class="rd">Sessions in pairs and in a group of 6: the cards, the hourglass, the bell, the gestures of listening.</span></span></a></li><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/cards-en.pdf" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">The card game to print</span><span class="rd">PDF, 5 A4 pages, 45 cards to cut out: listen, women who heard, the step, roles, the shared verse, I pass.</span></span></a></li><li><a class="rescard" style="text-decoration:none;box-sizing:border-box" href="https://me-voici.connaitre-et-partager.fr/atelier/flow-en.pdf" target="_blank" rel="noopener"><span class="ri">▸</span><span><span class="rt">The one-page flow</span><span class="rd">PDF: the teams, the gestures of sharing, the two meetings, the six weeks, the reunion.</span></span></a></li></ul></div></section>';
+    var h=enligne+'<section><h2>What you need this month <span class="count">'+d.mois5.length+' documents</span></h2>'
       +'<p class="lead">The documents you use at every circle. '+ouvrir+'</p>'
       +liste(d.mois5)+'</section>';
 
